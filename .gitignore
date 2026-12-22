@@ -19,3 +19,6 @@
 /apply-decklens.sh
 /.decklens-git-sha256/
 /.decklens-stage-*/
+
+__pycache__/
+*.pyc
