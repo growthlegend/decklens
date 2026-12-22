@@ -30,6 +30,48 @@ struct Conv {
         for(float& v:y)v=max(0.f,v);
     }
 };
+bool marker(char32_t c){return c==0xe001||c==0xe002;}
+bool fullWidth(char32_t c){
+    return marker(c)||(c>=0x3040&&c<=0x30ff)||(c>=0x4e00&&c<0xa000)||(c>=0xac00&&c<0xd7a4);
+}
+// Fit a constant pitch only inside each uninterrupted East Asian run.
+// The CTC peaks are coarse anchors. Prefer boundaries crossing blank columns
+// over cuts through strokes, even when letters, brackets or spaces flank a run.
+struct Grid {
+    double left=0,pitch=0;
+    int cut(int i)const{return int(std::lround(left+pitch*i));}
+};
+Grid locate(const Crop& crop,const vector<float>& centers,int begin,int end){
+    int width=crop.w-28,n=end-begin;
+    if(!begin&&end==int(centers.size()))return {0,double(width)/n};
+    vector<int> ink(width);
+    for(int y=14;y<70;++y)for(int x=0;x<width;++x)
+        ink[x]+=crop.v[y*crop.w+14+x]<128;
+    int left=std::lround(centers[begin]),right=std::lround(centers[end-1]);
+    int first=begin?max(0,left-44):0,last=begin?min(width,left-5):0;
+    int low=end==int(centers.size())?width:max(0,right+14);
+    int high=end==int(centers.size())?width:min(width,right+54);
+    double best=1e9;
+    Grid grid;
+    for(int l=first;l<=last;++l)for(int r=low;r<=high;++r){
+        double pitch=double(r-l)/n;
+        if(pitch<36||pitch>82)continue;
+        double cost=std::pow((pitch-56)/12,2);
+        for(int i=0;i<n;++i){
+            // Calibration on the development split places a marker's peak
+            // about five pixels left of centre on a 56-pixel-high line.
+            double shift=l+(i+.5)*pitch-centers[i+begin]-5;
+            cost+=shift*shift/81;
+        }
+        Grid candidate{double(l),pitch};
+        for(int i=0;i<=n;++i){
+            int x=candidate.cut(i);
+            if(x>0&&x<width)cost+=.15*(ink[x]+ink[x-1]);
+        }
+        if(cost<best){best=cost;grid=candidate;}
+    }
+    return grid;
+}
 vector<float> tile(const Crop& crop,int left,int right){
     int w=right-left;
     vector<float> temp(w*32),out(32*32);
@@ -72,7 +114,13 @@ struct CjkGlyphs::Impl {
             invNorm.push_back(1/std::sqrt(float(sum)));
         }
     }
-    optional<pair<char32_t,int>> predict(vector<float> x,bool korean)const{
+    struct Glyph {
+        char32_t letter=0;
+        float score=0,margin=0;
+        bool reliable()const{return score>=.5f&&margin>=.020f;}
+        int confidence()const{return min(96,70+int(250*margin));}
+    };
+    Glyph predict(vector<float> x,bool korean)const{
         vector<float> y;
         int size=32;
         for(auto& layer:layers){
@@ -103,28 +151,40 @@ struct CjkGlyphs::Impl {
             if(score>best){second=best;best=score;index=k;}
             else if(score>second)second=score;
         }
-        // Low similarity or a near tie can indicate clipping or a bad split.
-        if(best<.50f||best-second<.020f)return {};
-        return pair<char32_t,int>{(korean?0xac00:0x4e00)+index-from,min(96,70+int(250*(best-second)))};
+        return {char32_t((korean?0xac00:0x4e00)+index-from),best,best-second};
+    }
+    Glyph read(const Crop& crop,int left,int right,bool korean)const{
+        auto center=predict(tile(crop,left,right),korean);
+        if(center.reliable()||center.score<.45f)return center;
+        // A near tie can indicate clipping. Only accept a retry when another
+        // origin agrees with the original winner and clears the same threshold.
+        for(int shift:{1,-1,2,-2}){
+            auto alt=predict(tile(crop,left+shift,right+shift),korean);
+            if(alt.letter==center.letter&&alt.reliable())return alt;
+        }
+        return {};
     }
 };
 CjkGlyphs::CjkGlyphs(const fs::path& path):impl(std::make_unique<Impl>(path)){}
 CjkGlyphs::~CjkGlyphs()=default;
-optional<Hit> CjkGlyphs::complete(const Crop& crop,std::u32string text,int confidence)const{
-    if(text.empty()||text.size()>16||crop.h!=84||crop.w<=28||crop.w>2048||
-       crop.v.size()!=size_t(crop.w*crop.h))return {};
-    double pitch=double(crop.w-28)/text.size();
-    if(pitch<36||pitch>82)return {};
-    // Kana, ideographs and Hangul are full-width in the supported layouts.
-    // Proportional strings or a mixture of scripts with spaces use Tesseract.
-    for(auto c:text)if(c!=0xe001&&c!=0xe002&&!(c>=0x3040&&c<=0x30ff)&&
-        !(c>=0x4e00&&c<0xa000)&&!(c>=0xac00&&c<0xd7a4))return {};
-    for(size_t i=0;i<text.size();++i)if(text[i]==0xe001||text[i]==0xe002){
-        auto glyph=impl->predict(tile(crop,std::lround(i*pitch),std::lround((i+1)*pitch)),text[i]==0xe002);
-        if(!glyph)return {};
-        text[i]=glyph->first;
-        confidence=min(confidence,glyph->second);
+optional<Hit> CjkGlyphs::complete(const Crop& crop,std::u32string text,const vector<float>& centers,
+                                     int confidence)const{
+    if(text.empty()||text.size()>16||centers.size()!=text.size()||
+       crop.h!=84||crop.w<=28||crop.w>2048||crop.v.size()!=size_t(crop.w*crop.h))return {};
+    for(int i=0;i<int(text.size());){
+        if(!marker(text[i])){++i;continue;}
+        int begin=i,end=i+1;
+        while(begin>0&&fullWidth(text[begin-1]))--begin;
+        while(end<int(text.size())&&fullWidth(text[end]))++end;
+        auto grid=locate(crop,centers,begin,end);
+        if(grid.pitch<36||grid.pitch>82)return {};
+        for(;i<end;++i)if(marker(text[i])){
+            auto glyph=impl->read(crop,grid.cut(i-begin),grid.cut(i-begin+1),text[i]==0xe002);
+            if(!glyph.reliable())return {};
+            text[i]=glyph.letter;
+            confidence=min(confidence,glyph.confidence());
+        }
     }
-    return Hit{utf8(text),confidence,"nick/cjk"};
+    return Hit{clean(utf8(text)),confidence,"nick/cjk"};
 }
 }

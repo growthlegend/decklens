@@ -203,7 +203,9 @@ Hit Recognizer::readName(const Crop& crop,int pass,bool quick){
         }
     }
     if(learned.first.empty())return readTessName(crop,pass,quick);
-    if(learned.second>=96)return learned;
+    // A filled CJK run already cleared both the similarity and class-margin
+    // gates. Its weakest glyph score is not a Tesseract line confidence.
+    if(learned.source=="nick/cjk"||learned.second>=96)return learned;
     auto standard=readTessName(crop,pass,quick);
     if(nickKey(standard.first)==nickKey(learned.first)){
         learned.second=max(standard.second,learned.second);

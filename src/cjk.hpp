@@ -8,6 +8,6 @@ class CjkGlyphs {
 public:
     explicit CjkGlyphs(const fs::path& file);
     ~CjkGlyphs();
-    optional<Hit> complete(const Crop&,std::u32string text,int confidence)const;
+    optional<Hit> complete(const Crop&,std::u32string text,const vector<float>& centers,int confidence)const;
 };
 }

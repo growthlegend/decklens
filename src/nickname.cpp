@@ -53,7 +53,8 @@ Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,
     const int count=int(alphabet.size())+1;
     int previous=0;
     std::u32string result;
-    vector<float> probabilities;
+    vector<float> probabilities,centers;
+    int start=0;
     for(int t=0;t<steps;++t){
         auto* scores=logits.data()+t*count;
         int index=int(std::max_element(scores,scores+count)-scores);
@@ -63,7 +64,10 @@ Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,
             if(previous!=index){
                 result.push_back(alphabet[index-1]);
                 probabilities.push_back(1/denom);
+                start=t;centers.push_back(0);
             }else probabilities.back()=max(probabilities.back(),1/denom);
+            // The two strided convolutions advance four columns per CTC step.
+            centers.back()=(start+t)*2+.5f-margin;
         }
         previous=index;
     }
@@ -73,9 +77,18 @@ Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,
     int confidence=int(std::lround(100*(.7f*total/probabilities.size()+.3f*weakest)));
     // Private-use codes are routing decisions. Never return them as text.
     if(result.find_first_of(U"\ue001\ue002")!=result.npos){
-        if(glyphs)if(auto hit=glyphs->complete(crop,result,confidence))return *hit;
+        if(glyphs){
+            int body=crop.w-28;
+            int width=max(1,int(std::lround(double(body)*height/56)));
+            for(float& x:centers)x=x*body/width;
+            if(auto hit=glyphs->complete(crop,result,centers,confidence))return *hit;
+        }
         return {"",0,result.find(U'\ue001')!=result.npos?"nick/han":"nick/kor"};
     }
+    // Arabic-only training examples are encoded in visual order.
+    if(std::all_of(result.begin(),result.end(),[](char32_t c){
+        return c==U' '||(c>=0x0600&&c<=0x06ff);
+    }))std::reverse(result.begin(),result.end());
     return {clean(utf8(result)),confidence,"nick/ctc"};
 }
 }

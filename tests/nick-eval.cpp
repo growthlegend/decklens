@@ -22,7 +22,7 @@ static Crop sample(const fs::path& path){
 }
 int main(int argc,char** argv){
     try{
-        if(argc!=4)throw Error("nick-eval DIRECTORY SPLIT MODEL|tesseract|combined");
+        if(argc!=4&&(argc!=5||string(argv[3])!="combined"))throw Error("nick-eval DIRECTORY SPLIT MODEL|tesseract|combined [WEIGHTS]");
         const fs::path dir=argv[1];
         const string split=argv[2],model=argv[3];
         std::ifstream labels(dir/(split+".tsv"));
@@ -34,7 +34,7 @@ int main(int argc,char** argv){
             Recognizer timer(true);
             baseline=std::make_unique<Recognizer>(timer.available(),"auto");
             if(model=="combined"){
-                baseline->enableNicknameNet("assets/nick.bin");
+                baseline->enableNicknameNet(argc==5?argv[4]:"assets/nick.bin");
                 if(baseline->description().find("nick/ctc")==string::npos)throw Error("Missing nickname model");
             }
         }else net=std::make_unique<NicknameNet>(model);
