@@ -1,0 +1,136 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeckLens · передача видео</title>
+<style>body{margin:0;background:#090c12;color:#dfe4ec;font:16px system-ui;display:grid;place-content:center;min-height:100vh}canvas{width:min(560px,92vw);border-radius:24px}p{text-align:center}</style>
+<canvas id="screen" width="800" height="532"></canvas><p id="status">Передача запущена. Оставь вкладку открытой.</p>
+<script>
+'use strict';
+const canvas=document.querySelector('canvas'),g=canvas.getContext('2d',{alpha:false});
+let missed=false,retry,rev=-1,deck=null,pics=[],pc=null,sid=0,stream,track,active=false,timer,frameBusy=false,dirty=false;
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function post(path,body=''){const r=await fetch(path,{method:'POST',body});if(!r.ok)throw Error(path);return r;}
+function box(x,y,w,h,r,color){
+ g.beginPath();g.roundRect(x,y,w,h,r);g.fillStyle=color;g.fill();
+}
+function text(s,x,y,px,weight,color,w,align='left'){
+ g.textAlign=align;g.textBaseline='middle';g.fillStyle=color;g.font=weight+' '+px+'px "DejaVu Sans",sans-serif';
+ let label=s;
+ if(g.measureText(label).width>w){
+   const letters=Array.from(s);
+   while(letters.length>1&&g.measureText(letters.join('')+'…').width>w)letters.pop();
+   label=letters.join('')+'…';
+ }
+ g.fillText(label,x,y,w);
+}
+function draw(){
+ const bg=g.createLinearGradient(0,0,800,540);bg.addColorStop(0,'#1b2230');bg.addColorStop(1,'#0d1017');box(0,0,800,532,0,bg);
+ const ready=!!deck;
+ box(24,33,18,18,9,deck?.tentative?'#ffbf4c':ready?'#54e1b5':'#8592ad');
+ if(ready&&deck.clan){
+   text(deck.name,56,28,35,800,'#fafbff',338);
+   text(deck.clan,57,62,23,700,'#b3c0d8',335);
+ }else text(ready?deck.name:'DeckLens',56,41,39,800,'#fafbff',325);
+ if(ready){
+   text(deck.source,640,43,23,800,deck.tentative?'#ffbf4c':'#a4b0c5',248,'right');
+   box(656,15,122,53,18,'#2d3747');
+   text(deck.rate,717,42,30,800,'#eef5ff',115,'center');
+ }else text(missed?'Нет прогноза':'Ожидаю бой',775,42,30,600,'#b3c0d8',330,'right');
+ for(let i=0;i<8;i++){
+   const x=20+(i%4)*193,y=84+Math.floor(i/4)*222,w=181,h=211;
+   const card=deck?.cards[i],k=card?.form||0;
+   const color=['#45516a','#cf89ff','#ffbf4c','#a9bdde'][k]||'#45516a';
+   box(x,y,w,h,20,card?color:'#354056');box(x+4,y+4,w-8,h-8,16,'#232e40');
+   if(!card){
+      text('?',x+w/2,y+108,70,800,'#42506b',160,'center');continue;
+   }
+   g.save();g.beginPath();g.roundRect(x+5,y+5,w-10,h-10,15);g.clip();
+   if(pics[i]){
+      const img=pics[i],scale=Math.max((w-10)/img.width,(h-10)/img.height);
+      const dw=scale*img.width,dh=scale*img.height;
+      g.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+   }else{
+      const gr=g.createLinearGradient(x,y,x+w,y+h);gr.addColorStop(0,'#425273');gr.addColorStop(1,'#1e2b42');
+      box(x,y,w,h,0,gr);
+      text(Array.from(card.title).slice(0,2).join('').toUpperCase(),x+w/2,y+103,57,800,'#acbfe0',160,'center');
+   }
+   const shade=g.createLinearGradient(x,y+128,x,y+h);shade.addColorStop(0,'#02061100');shade.addColorStop(.85,'#020611ee');
+   box(x,y+128,w,83,0,shade);
+   text(card.title,x+w/2,y+181,25,800,'#fff',w-16,'center');
+   if(k){
+      let badge=k===1?'ЭВО':k===2?'ГЕРОЙ':'?',bw=k===2?120:k===1?85:46;
+      box(x+9,y+8,bw,40,12,color);text(badge,x+9+bw/2,y+28,25,900,'#141222',bw-4,'center');
+   }
+   g.restore();
+ }
+ if(track?.requestFrame)track.requestFrame();
+}
+function publish(){
+ draw();dirty=true;
+ if(frameBusy)return;
+ function send(){
+  frameBusy=true;dirty=false;
+  canvas.toBlob(async b=>{
+    try{if(b)await post('frame',b);}catch{
+       clearTimeout(retry);retry=setTimeout(publish,1200);
+    }
+    frameBusy=false;if(dirty)send();
+  },'image/jpeg',.92);
+ }
+ send();
+}
+function update(s){
+ // Keep loaded images when the remaining rosters confirm this exact deck.
+ const confirm=deck?.tentative&&s.deck&&!s.deck.tentative&&
+     JSON.stringify(deck.cards)===JSON.stringify(s.deck.cards);
+ missed=s.missed;rev=s.version;deck=s.deck;if(!confirm)pics=[];publish();
+ if(!deck)return;
+ const generation=rev;
+ // Keep HTTP connections available for signalling and frames during icon downloads.
+ let next=0;
+ function load(){
+   if(generation!==rev||next>=deck.cards.length)return;
+   while(next<deck.cards.length&&pics[next])next++;
+   if(next>=deck.cards.length)return;
+   const i=next++,img=new Image();
+   img.onload=()=>{if(generation===rev){pics[i]=img;publish();load();}};
+   img.onerror=load;
+   img.src='icon/'+rev+'/'+i;
+ }
+ for(let i=0;i<3;i++)load();
+}
+function ice(p){
+ return new Promise(resolve=>{
+   if(p.iceGatheringState==='complete'){resolve();return;}
+   const tid=setTimeout(resolve,2200);
+   p.onicegatheringstatechange=()=>{if(p.iceGatheringState==='complete'){clearTimeout(tid);resolve();}};
+ });
+}
+async function offer(id){
+ active=true;
+ try{
+  pc?.close();sid=id;
+  if(!stream){stream=canvas.captureStream(20);track=stream.getVideoTracks()[0];track.contentHint='detail';}
+  const link=pc=new RTCPeerConnection({iceServers:[]});
+  link.addTrack(track,stream);
+  await link.setLocalDescription(await link.createOffer());await ice(link);
+  await post('offer/'+id,JSON.stringify(link.localDescription));
+ }catch(e){sid=id;}finally{active=false;}
+}
+let revision;
+async function poll(){
+ try{
+  const result=await fetch(revision==null?'state':'state/'+revision,{cache:'no-store'});
+  if(!result.ok)throw Error('offline');
+  const state=await result.json();
+  revision=state.revision;
+  if(state.version!==rev)update(state);
+  if(!active&&state.sid&&sid!==state.sid)void offer(state.sid);
+  if(!active&&state.answer&&pc&&sid===state.sid&&pc.signalingState==='have-local-offer'){
+    await pc.setRemoteDescription(state.answer);
+  }
+  timer=revision==null?70:0;
+ }catch(e){timer=600;}
+ if(timer)setTimeout(poll,timer);else void poll();
+}
+setInterval(()=>{if(track)draw();},250);
+poll();
+</script></html>

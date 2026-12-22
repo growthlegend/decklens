@@ -1,0 +1,316 @@
+#include "live.hpp"
+#include <tuple>
+namespace dl {
+namespace {
+struct Candidate {
+    string name,id;
+    int emblem;
+    bool same,active;
+    int64_t score,members;
+};
+void checkTime(double end){
+    if(stop)throw Error("Остановлено.");
+    if(now()>=end)throw Miss("Время поиска истекло. Подтверждённой колоды нет.");
+}
+}
+LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& ranks,
+                      double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,LiveRetry* retry){
+    // No persistent or cross-match collection. Curl can reuse the connection.
+    Query q=initial;
+    string nick=nickKey(q.name);
+    const string key=clanKey(q.clan);
+    if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
+    vector<Candidate> list;
+    set<string> known;
+    bool more=false;
+    Json included;
+    double slowest=0;
+    auto read=[&](const string& path){
+        checkTime(deadline);
+        auto start=now();
+        auto doc=Json::parse(fetch(path,deadline));
+        slowest=max(slowest,now()-start);
+        checkTime(deadline);
+        return doc;
+    };
+    auto report=[&](Player p,bool partial,string from,int count=0){
+        auto h=summarize(read("/players/"+url(p.tag)+"/battlelog"),p.tag,o.mode);
+        checkTime(deadline);
+        return LiveResult{std::move(p),std::move(h),count,count,partial,std::move(from)};
+    };
+    if(retry&&retry->key==key&&!key.empty()&&!retry->players.empty()){
+        if(auto p=choose(retry->players,q))return report(*p,false,"",retry->checked);
+        throw NeedName("Уточняю ник по уже полученным составам.");
+    }
+    const bool solo=key.empty();
+    // In a replay the user's own log can identify a player in a single
+    // request, including an opponent who is not a member of any clan.
+    if(!o.me.empty()&&o.clanTag.empty()&&(q.replay||solo)){
+        auto me=tag(o.me);
+        auto data=read("/players/"+url(me)+"/battlelog");
+        if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
+        map<string,Player> candidates;
+        auto reversed=Json::array();
+        for(size_t i=0;i<data.size();++i){
+            auto row=data.at(i),team=row["team"],enemy=row["opponent"];
+            if(team.size()!=1||enemy.size()!=1||fold(team.at(0)["tag"].text())!=fold(me))continue;
+            auto p=enemy.at(0);
+            auto group=clean(p["clan"]["name"].text()),name=clean(p["name"].text());
+            if(name.empty()||clanKey(group)!=key||p["tag"].text().empty())continue;
+            auto id=tag(p["tag"].text());
+            candidates[id]={name,id,group};
+            auto other=Json::object();
+            other.put("team",enemy);other.put("opponent",team);
+            for(auto field:{"battleTime","type","deckSelection"})
+                if(!row[field].text().empty())other.put(field,row[field]);
+            reversed.push(other);
+        }
+        vector<Player> pool;
+        for(auto& [id,p]:candidates)pool.push_back(p);
+        if(auto p=choose(pool,q)){
+            if(q.replay){
+                try{
+                    auto h=summarize(reversed,p->tag,o.mode);
+                    checkTime(deadline);
+                    return {*p,std::move(h),0,0,false,"Твой журнал · завершённые встречи с этим игроком"};
+                }catch(const Miss&){checkTime(deadline);}
+                return report(*p,false,"Тег найден в твоём журнале");
+            }
+            if(o.tentative&&nickKey(p->name)==nick&&!nick.empty()){
+                auto card=read("/players/"+url(p->tag));
+                if(fold(card["tag"].text())==fold(p->tag)&&nickKey(card["name"].text())==nick&&
+                    card["clan"]["tag"].text().empty()&&card["clan"]["name"].text().empty())
+                    return report(*p,true,"Без клана · совпадение по прошлой встрече");
+            }
+        }
+    }
+    if(solo){
+        if(!o.tentative)throw Miss("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
+        if(nick.empty()||chars(nick).size()<3)throw Miss("Недостаточно символов для поиска без клана.");
+        // Search two bounded public boards. They do not enumerate all players.
+        map<string,Player> hits;
+        int available=0;
+        auto collect=[&](size_t,const string& body){
+            if(body.empty())return false;
+            auto data=Json::parse(body),rows=data["items"];
+            if(!rows.is(json_type_array))throw Miss("Рейтинг игроков недоступен.");
+            ++available;
+            for(size_t k=0;k<rows.size();++k){
+                auto row=rows.at(k);
+                if(!row["clan"]["tag"].text().empty()||!row["clan"]["name"].text().empty())continue;
+                auto name=clean(row["name"].text());
+                if(nickKey(name)!=nick||row["tag"].text().empty())continue;
+                auto id=tag(row["tag"].text());
+                if(id!=o.me)hits[id]={name,id,"",fold(name)!=fold(q.name)};
+            }
+            return false;
+        };
+        vector<string> boards={"/locations/global/pathoflegend/players?limit=1000",
+                               "/locations/global/rankings/players?limit=1000"};
+        if(batch){
+            PriorityRequest none;
+            batch(boards,deadline,collect,none);
+        }else for(size_t i=0;i<boards.size();++i){checkTime(deadline);collect(i,fetch(boards[i],deadline));}
+        checkTime(deadline);
+        if(!available)throw Miss("Оба рейтинга недоступны. Для своих повторов укажи --me.");
+        if(hits.size()>1)throw Ambiguous("В рейтингах несколько игроков без клана с этим именем.");
+        if(hits.empty())throw Miss("Нет совпадения без клана в доступных данных. Для своих повторов укажи --me '#СВОЙТЕГ'.");
+        auto p=hits.begin()->second;
+        auto profile=read("/players/"+url(p.tag));
+        if(fold(profile["tag"].text())!=fold(p.tag)||nickKey(profile["name"].text())!=nick||
+           !profile["clan"]["tag"].text().empty()||!profile["clan"]["name"].text().empty())
+            throw Miss("Профиль не подтвердил ник и отсутствие клана.");
+        return report(p,true,"Без клана · совпадение в рейтинге");
+    }
+    auto append=[&](const Json& j){
+        auto name=clean(j["name"].text());
+        if(name.empty()||clanKey(name)!=key)return;
+        auto id=tag(j["tag"].text());
+        if(!known.insert(id).second)return;
+        auto badge=std::find(ranks.begin(),ranks.end(),j["badgeId"].number());
+        int priority=int(badge-ranks.begin());
+        list.push_back({name,id,priority,fold(name)==fold(q.clan),j["donationsPerWeek"].number()>0,
+                       j["clanScore"].number(),j["members"].number()});
+    };
+    if(!o.clanTag.empty()){
+        auto j=read("/clans/"+url(tag(o.clanTag)));
+        if(tag(j["tag"].text())!=tag(o.clanTag))throw Error("API вернул другой тег клана.");
+        append(j);
+        auto members=j["memberList"];
+        if(members.is(json_type_array)&&j["members"].is(json_type_int)&&
+           j["members"].number()==int64_t(members.size())&&j["paging"]["cursors"]["after"].text().empty())
+            included=members;
+    }else{
+        if(chars(clean(q.clan)).size()<3)throw Miss("Для короткого названия нужен тег клана.");
+        // A single large page usually saves several round trips. Honor all returned cursors.
+        // On HTTP 400 retry the same search once with the older page size.
+        for(auto& text:spellings(q.clan)){
+            string base="/clans?name="+url(text)+"&limit=";
+            int limit=400;
+            string cursor;
+            set<string> seen;
+            for(int page=0;page<8;page++){
+                Json data;
+                try{data=read(base+to_string(limit)+(cursor.empty()?"":"&after="+url(cursor)));}
+                catch(const BadQuery&){
+                    if(page||limit!=400)throw;
+                    limit=50;data=read(base+"50");
+                }
+                auto rows=data["items"];
+                if(!rows.is(json_type_array))throw Error("API не вернул список кланов.");
+                for(size_t i=0;i<rows.size();i++)append(rows.at(i));
+                cursor=data["paging"]["cursors"]["after"].text();
+                if(cursor.empty())break;
+                if(!seen.insert(cursor).second)throw Miss("API повторил страницу. Игрок не подтверждён.");
+                if(page==7||(!list.empty()&&deadline-now()<.40)){
+                    more=true;break;
+                }
+            }
+        }
+    }
+    if(list.empty())throw Miss("По прочитанному названию нет подходящих кланов.");
+    // The badge and clan activity only change the order of network requests.
+    // They never identify a player, and never exclude a clan.
+    std::stable_sort(list.begin(),list.end(),[](auto& a,auto& b){
+        return std::tuple(a.emblem,!a.same,!a.active,-max(int64_t(0),a.score),-max(int64_t(0),a.members))<
+               std::tuple(b.emblem,!b.same,!b.active,-max(int64_t(0),b.score),-max(int64_t(0),b.members));
+    });
+    if(o.trace)cout<<"Кланов для проверки — "<<list.size()<<(more?"+":"")
+                   <<" · возможных эмблем — "<<ranks.size()<<std::endl;
+    if(more&&!o.tentative)throw Miss("Выдача кланов неполная. Точного ответа за это время нет.");
+    if(!o.tentative&&list.size()>rosterWidth&&double(list.size()-rosterWidth)*rosterSpacing>=deadline-now())
+        throw Miss("Все "+to_string(list.size())+" составов не укладываются в лимит. Приблизительный режим — --tentative.");
+    vector<Player> players;
+    int checked=0;
+    set<string> ids;
+    optional<Player> match;
+    optional<History> fastHistory;
+    auto look=visual(q.name);
+    bool fuzzy=false;
+    size_t compared=0;
+    auto checkIdentity=[&]{
+        if(fuzzy){
+            auto candidate=choose(players,q);
+            if(!candidate||candidate->tag!=match->tag)
+                throw Ambiguous("Уточнение составов изменило выбор игрока.");
+        }
+        if(match&&!look.empty()){
+            while(compared<players.size()){
+                auto& p=players[compared++];
+                if(p.tag!=match->tag&&visual(p.name)==look)
+                    throw Ambiguous("В проверенных составах есть визуально одинаковые ники.");
+            }
+        }
+    };
+    auto inspect=[&](size_t i,const Json& members){
+        size_t firstNew=players.size();
+        auto& clan=list.at(i);
+        ++checked;
+        for(size_t k=0;k<members.size();k++){
+            auto row=members.at(k);
+            string id=tag(row["tag"].text()),name=clean(row["name"].text());
+            if(name.empty())throw Error("Участник без имени в ответе API.");
+            if(!ids.insert(id).second)continue;
+            players.push_back({name,id,clan.name,fold(clan.name)!=fold(q.clan)});
+            if(!nick.empty()&&nickKey(name)==nick){
+                if(match)throw Ambiguous("Ник повторяется у разных игроков. Пропускаю.");
+                match=players.back();
+                match->approximate|=fold(name)!=fold(q.name);
+            }
+        }
+        // Uncertain OCR should not remain frozen throughout a long search.
+        // Re-evaluate the visited rosters as well when the reading changes.
+        bool changed=false;
+        if(!match&&retry&&retry->refresh&&checked<int(list.size())&&deadline-now()>.5&&
+           (checked==3||checked==8||checked==15||checked==24||checked%16==0)){
+            auto fresh=retry->refresh();
+            if(fresh&&fresh->pairs.empty()&&fresh->replay==q.replay&&clanKey(fresh->clan)==key&&
+               coherent(*fresh)&&(!fresh->name.empty()||fresh->names.size()>=3)){
+                changed=nickKey(fresh->name)!=nick||fresh->names!=q.names;
+                q=*fresh;nick=nickKey(q.name);look=visual(q.name);
+                if(changed&&o.trace)cout<<"Повторное чтение ника · проверяю уже полученные составы."<<std::endl;
+            }
+        }
+        if(!match&&checked<int(list.size())&&(changed||(o.tentative&&!q.manual&&q.names.size()>=3))){
+            // Do the expensive full comparison only on new evidence or a
+            // plausible local hit. Never accept a local hit without checking all.
+            bool possible=changed;
+            if(!possible&&players.size()>firstNew){
+                vector<Player> added(players.begin()+firstNew,players.end());
+                possible=bool(choose(added,q));
+            }
+            if(possible)if(auto p=choose(players,q)){
+                match=*p;fuzzy=nickKey(p->name)!=nick;look=visual(p->name);
+            }
+        }
+        // For four clans keep the last check running alongside the log.
+        // The tentative result can be shown before that check finishes.
+        return o.tentative&&match&&(list.size()>4||more);
+    };
+    if(included.is(json_type_array)){
+        if(o.trace)cout<<"Полный состав получен вместе с кланом."<<std::endl;
+        inspect(0,included);
+    }else{
+        vector<string> paths;
+        for(auto& clan:list)paths.push_back("/clans/"+url(clan.id)+"/members");
+        // Preserve a slice of the same global deadline for the player's battle log.
+        double reserve=std::clamp(slowest*1.25,.30,.90);
+        double cutoff=list.size()>1?deadline-min(reserve,max(0.,deadline-now())*.35):deadline;
+        PriorityRequest priority;
+        auto consume=[&](size_t i,const string& body){
+            checkTime(match&&o.tentative?deadline:cutoff);
+            auto doc=Json::parse(body),members=doc["items"];
+            if(!members.is(json_type_array)||!doc["paging"]["cursors"]["after"].text().empty())
+                throw Miss("Состав клана неполный. Результат пропущен.");
+            bool stopProbing=inspect(i,members);
+            if(match&&batch&&priority.path.empty()&&checked<int(list.size())){
+                checkIdentity();
+                priority.path="/players/"+url(match->tag)+"/battlelog";
+                priority.deadline=deadline;
+                priority.allowPartial=o.tentative;
+                priority.ready=[&](const string& bytes){
+                    checkTime(deadline);
+                    checkIdentity();
+                    fastHistory=summarize(Json::parse(bytes),match->tag,o.mode);
+                    checkTime(deadline);
+                    if(preview&&o.tentative&&checked<int(list.size()))
+                        preview({*match,*fastHistory,checked,int(list.size()),true});
+                };
+            }else if(match)checkIdentity();
+            return stopProbing;
+        };
+        if(batch){
+            try{batch(paths,cutoff,consume,priority);}
+            catch(const Miss&){
+                if(o.trace)cout<<"К остановке получено составов — "<<checked<<"/"<<list.size()<<std::endl;
+                throw;
+            }
+        }
+        else{
+            double next=0;
+            for(size_t i=0;i<paths.size();++i){
+                if(next>=cutoff)break;
+                if(now()<next)std::this_thread::sleep_for(std::chrono::duration<double>(next-now()));
+                checkTime(cutoff);
+                if(i+1>=rosterWidth)next=now()+rosterSpacing;
+                if(consume(i,fetch(paths[i],cutoff)))break;
+            }
+        }
+    }
+    bool incomplete=more||checked!=int(list.size());
+    if(o.trace)cout<<"Проверено составов — "<<checked<<"/"<<list.size()<<(more?"+":"")<<std::endl;
+    if(incomplete&&(!o.tentative||!match))
+        throw Miss("Проверено "+to_string(checked)+" из "+to_string(list.size())+(more?"+":"")+
+                   " составов. За отведённое время игрок не подтверждён.");
+    checkIdentity();
+    if(!match&&!incomplete)match=choose(players,q);
+    if(!match&&retry&&!q.manual&&!players.empty()&&!incomplete){
+        *retry=LiveRetry{key,checked,std::move(players)};
+        throw NeedName("Составы получены. Сверяю ник по новым кадрам без повторных запросов.");
+    }
+    if(!match)throw Miss("В проверенных составах ник не подтверждён.");
+    auto h=fastHistory?std::move(*fastHistory):summarize(read("/players/"+url(match->tag)+"/battlelog"),match->tag,o.mode);
+    checkTime(deadline);
+    return {*match,std::move(h),checked,int(list.size()),incomplete};
+}
+}

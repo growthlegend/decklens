@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c1018">
+<title>DeckLens · Панель</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f7f9ff;background:#0c1018;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
+main{width:min(100%,520px);margin:auto;padding:max(24px,env(safe-area-inset-top)) 19px max(24px,env(safe-area-inset-bottom))}
+header,.row,.key{display:flex;align-items:center}header,.row{justify-content:space-between}header{margin-bottom:25px}h1{font-size:23px;margin:0;letter-spacing:-.7px}b{color:#f3f5ff}
+.mark{width:34px;height:34px;background:#95ffce;border-radius:10px;display:grid;place-items:center;margin-right:10px}
+#live{color:#b6c1d4;font-size:13px;font-weight:650;gap:7px}i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#c2cce1}#live.on i{background:#53e0a6}
+video{display:block;width:100%;aspect-ratio:800/532;background:#171e2b;border-radius:18px;border:1px solid #343f53}
+button{color:inherit;font:inherit;border:0;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#pip{width:100%;height:55px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:750;font-size:17px;background:#92f4c8;color:#072820;border-radius:16px;margin:18px 0 8px}
+#pip:disabled{opacity:.55}button:active{transform:scale(.986)}#msg{color:#aab7ca;font-size:14px;min-height:40px;margin:12px 0}
+.legend{gap:18px;color:#cad3e3;font-size:14px;margin:14px 0 0 3px}.legend i{border-radius:3px;width:11px;height:11px;margin-right:6px;vertical-align:0}
+hr{border:none;border-top:1px solid #272f3f;margin:18px 0}p{color:#aeb9ce;font-size:15px;margin:9px 0}.row button{font-size:14px;font-weight:650;color:#a6f1d4;padding:8px 0}
+</style>
+</head>
+<body><main>
+<header><div class="key"><div class="mark"><svg width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="#0b3028" stroke-width="2.2" stroke-linejoin="round"><path d="M3 9 14 3 25 9 14 15Z" fill="#0b3028"/><path d="M3 14 14 20 25 14M3 19 14 25 25 19"/></svg></div><h1>DeckLens</h1></div><div class="key" id="live"><i></i><span>Подключение</span></div></header>
+<video id="v" muted playsinline autoplay controls disableRemotePlayback></video>
+<div class="key legend"><span><i style="background:#cf89ff"></i>Эволюция</span><span><i style="background:#ffbf4c"></i>Герой</span></div>
+<button id="pip" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor"/></svg>Картинка в картинке</button>
+<p id="msg" role="status">Подключаю видео с ноутбука…</p>
+<div class="row"><button id="restart">Переподключить</button><button id="fallback">Запасной поток HLS</button></div>
+<hr><p><b>Как скрыть панель</b></p><p>Смахни окно за левый или правый край экрана. Чтобы вернуть, нажми на стрелку у края.</p>
+<p>Во время боя оставь окно внизу, чтобы ник и таймер попали в трансляцию.</p>
+<p>Прогноз основан на завершённых боях. В текущей колоде могут быть другие карты.</p>
+</main>
+<script>
+'use strict';
+const v=document.querySelector('#v'),pip=document.querySelector('#pip'),msg=document.querySelector('#msg'),live=document.querySelector('#live');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let pc,run=0,source='';
+function label(s,on=false){live.classList.toggle('on',on);live.lastElementChild.textContent=s;}
+function reset(){
+ run++;pc?.close();pc=null;v.pause();v.srcObject=null;v.removeAttribute('src');v.load();pip.disabled=true;label('Подключение');return run;
+}
+async function api(path,body){
+ const res=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',body});
+ if(!res.ok)throw Error('Ссылка недоступна');return res.json();
+}
+async function hls(){
+ const n=reset();source='HLS';msg.textContent='Подключаю запасной поток. У него выше задержка.';
+ try{
+  await api('fallback','');
+  for(let i=0;i<32&&n===run;i++){
+   const res=await fetch('v.m3u8',{cache:'no-store'});
+   if(res.ok&&(await res.text()).split('#EXTINF').length>=4){
+     if(n!==run)return;v.src='v.m3u8';v.play().catch(()=>msg.textContent='Нажми ▶ на видео.');return;
+   }
+   await wait(400);
+  }
+  if(n===run)throw Error();
+ }catch{if(n===run){label('Нет видео');msg.textContent='Проверь, что на ноутбуке запущены DeckLens, Chromium и FFmpeg.';}}
+}
+async function connect(){
+ const n=reset();source='WebRTC';msg.textContent='Подключаю видео с ноутбука…';
+ try{
+  if(typeof RTCPeerConnection==='undefined')throw Error();
+  const sid=await api('join','');
+  let sdp;
+  for(let i=0;i<50&&n===run;i++){
+   sdp=await api('offer/'+sid);if(sdp)break;await wait(140);
+  }
+  if(n!==run)return;if(!sdp)throw Error();
+  const link=pc=new RTCPeerConnection({iceServers:[]});
+  link.ontrack=e=>{if(n===run){v.srcObject=e.streams[0]||new MediaStream([e.track]);v.play().catch(()=>msg.textContent='Нажми ▶ на видео.');}};
+  link.onconnectionstatechange=()=>{if(n===run&&link.connectionState==='failed')hls();};
+  await link.setRemoteDescription(sdp);await link.setLocalDescription(await link.createAnswer());
+  for(let i=0;i<22&&link.iceGatheringState!=='complete'&&n===run;i++)await wait(100);
+  if(n!==run)return;
+  await api('answer/'+sid,JSON.stringify(link.localDescription));
+  setTimeout(()=>{if(n===run&&v.readyState<2&&!v.videoWidth)hls();},5500);
+ }catch{if(n===run)hls();}
+}
+v.onplaying=()=>{label(source,true);pip.disabled=false;msg.textContent='Включи мини-окно и вернись в игру.';};
+v.onerror=()=>{if(source==='HLS'){label('Нет видео');msg.textContent='Не удалось открыть поток. Повтори подключение в Safari.';}};
+pip.onclick=async()=>{
+ try{
+  if(v.paused)await v.play();
+  if(v.webkitSetPresentationMode&&(!v.webkitSupportsPresentationMode||v.webkitSupportsPresentationMode('picture-in-picture'))){
+   v.webkitSetPresentationMode(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture');
+  }else if(document.pictureInPictureElement)await document.exitPictureInPicture();
+  else if(v.requestPictureInPicture)await v.requestPictureInPicture();
+  else throw Error();
+ }catch{msg.textContent='Открой видео на весь экран и нажми системную кнопку мини-окна. Если она недоступна, попробуй HLS.';}
+};
+document.querySelector('#restart').onclick=connect;document.querySelector('#fallback').onclick=hls;
+connect();
+</script></body></html>

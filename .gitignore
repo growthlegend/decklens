@@ -1,0 +1,15 @@
+/build/
+/decklens
+/.decklens-git/
+/*.bundle
+/.cache/
+/crops/
+/settings.json
+/.env
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log

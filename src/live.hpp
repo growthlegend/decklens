@@ -1,0 +1,23 @@
+#pragma once
+#include "search.hpp"
+namespace dl {
+struct LiveResult {
+    Player player;
+    History h;
+    int checked=0,total=0;
+    bool partial=false;
+    string source{};
+};
+// One match only. The caller resets it on success, gap, scene change or timeout.
+struct LiveRetry {
+    string key;
+    int checked=0;
+    vector<Player> players;
+    std::function<optional<Query>()> refresh{};
+};
+using PublishLive=std::function<void(const LiveResult&)>;
+using TimedFetch=std::function<string(const string&,double)>;
+LiveResult lookupLive(const Options&,const Query&,const vector<int>& badgeRanks,
+                      double deadline,const TimedFetch&,const BatchFetch& batch={},
+                      const PublishLive& preview={},LiveRetry* retry=nullptr);
+}

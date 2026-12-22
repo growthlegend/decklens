@@ -1,0 +1,33 @@
+CXX ?= g++
+PKGS = tesseract libcurl json-c glib-2.0
+INC ?= $(shell pkg-config --cflags $(PKGS))
+LIBS ?= $(shell pkg-config --libs $(PKGS)) $(shell pkg-config --libs x11 2>/dev/null)
+CXXFLAGS ?= -O3 -g0
+FLAGS = -std=c++20 -Wall -Wextra -Wpedantic -pthread -fopenmp
+CORE = core search vision media multilingual index panel live badge
+OBJECTS = $(addprefix build/,$(addsuffix .o,$(CORE)))
+.PHONY: all clean test
+all: decklens
+build:
+	mkdir -p build
+build/%.o: src/%.cpp | build
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc -MMD -MP -c $< -o $@
+build/tests.o: tests/tests.cpp | build
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc -MMD -MP -c $< -o $@
+decklens: $(OBJECTS) build/main.o
+	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
+build/tests: $(OBJECTS) build/tests.o
+	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
+test: decklens build/tests
+	./build/tests
+	./decklens demo
+clean:
+	rm -rf build decklens
+-include build/*.d
+.PHONY: bench
+build/bench: tests/bench.cpp $(OBJECTS)
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
+bench: build/bench
+	./build/bench
+build/badge-bench: tests/badge-bench.cpp build/core.o build/media.o build/badge.o
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
