@@ -148,6 +148,38 @@ static void liveDatabase(){
     check(db.stats().players==3,"low space never breaks the successful lookup");
 }
 
+static void shortClans(){
+    TempStore tmp;
+    PlayerStore db(tmp.config());
+    PlayerCatalog catalog(db);
+    db.write(vector<SeenPlayer>{{"Member","#AAA","雪山","#ST1",144},
+                                {"Another","#BBB","雪山","#ST2",150}});
+    auto q=nova();q.clan="雪山";
+    Options o;o.live=true;o.tentative=true;
+    vector<string> calls;
+    string other="改名";
+    auto request=[&](const string& path,double)->string{
+        calls.push_back(path);
+        if(path=="/clans/%23ST2")return "{\"tag\":\"#ST2\",\"name\":\""+other+
+            R"(","members":1,"memberList":[{"name":"Nova","tag":"#OTHER"}]})";
+        if(path=="/clans/%23ST1")return R"({"tag":"#ST1","name":"雪山","members":1,
+            "memberList":[{"name":"Nova","tag":"#XYZ"}]})";
+        if(path=="/players/%23XYZ/battlelog")return journal({battle("PvP","Ladder")}).dump();
+        throw Error("Unexpected request "+path);
+    };
+    auto lookup=[&]{return lookupLive(o,q,{},now()+2,request,{},{},nullptr,&catalog);};
+    auto found=lookup();
+    check(found.partial&&found.player.tag=="#XYZ"&&found.h.cards.size()==8&&calls.size()==3,
+          "resolve an unindexed player from a short clan by rechecking its known tags");
+    other="雪山";calls.clear();
+    raises<Ambiguous>(lookup,"namesake across short clans");
+    check(calls.size()==2,"no deck lookup when known clans have namesakes");
+    o.tentative=false;calls.clear();
+    raises<NeedLabels>(lookup,"short clan hints require tentative mode");
+    check(calls.empty(),"no direct unsupported short search or partial match in strict mode");
+    o.tentative=true;q.name="Nava";q.names={"Nava","Nava","Nava"};
+    raises<NeedLabels>(lookup,"short clan hints require an exact name");
+}
 static void cachedStats(){
     TempStore tmp;
     PlayerStore store(tmp.config());
@@ -268,7 +300,7 @@ static void countryTests(){
 }
 int main(){
     try{
-        storeTests();liveDatabase();syncTests();cachedStats();countryTests();
+        storeTests();liveDatabase();syncTests();cachedStats();countryTests();shortClans();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

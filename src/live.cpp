@@ -82,6 +82,7 @@ class LiveSearch {
     LiveResult report(Player,bool partial,string from,int count=0);
     optional<LiveResult> recentEncounter();
     optional<LiveResult> localCandidate();
+    LiveResult shortClan();
     LiveResult rankings();
     void discoverClans();
     LiveResult probeRosters();
@@ -110,6 +111,7 @@ LiveResult LiveSearch::run(){
     if(solo&&o.tentative&&!q.replay&&!o.me.empty())
         if(auto answer=recentEncounter())return std::move(*answer);
     if(solo)return rankings();
+    if(o.clanTag.empty()&&chars(clean(q.clan)).size()<3)return shortClan();
     discoverClans();
     return probeRosters();
 }
@@ -212,6 +214,38 @@ optional<LiveResult> LiveSearch::localCandidate(){
     return {};
 }
 
+LiveResult LiveSearch::shortClan(){
+    if(!o.tentative||!catalog||nick.empty()||!q.pairs.empty())
+        throw NeedLabels("Для короткого названия нужен тег клана или --db с --tentative.");
+    // /clans?name= rejects short titles. A previously observed member gives
+    // us a tag, but both the name and the full roster need a current check.
+    auto known=catalog->shortClans(q.clan);
+    vector<Player> players;
+    set<string> seen;
+    int checked=0;
+    for(auto& clan:known){
+        Json data;
+        try{data=read("/clans/"+url(clan.tag));}
+        catch(const NotFound&){continue;}
+        if(fold(data["tag"].text())!=fold(clan.tag)||clanKey(data["name"].text())!=key)continue;
+        auto members=data["memberList"];
+        if(!members.is(json_type_array)||!data["members"].is(json_type_int)||
+           data["members"].number()!=int64_t(members.size())||!data["paging"]["cursors"]["after"].text().empty())
+            continue;
+        auto rows=rosterPlayers({clean(data["name"].text()),clan.tag},members);
+        if(rows.size()!=members.size())continue;
+        ++checked;
+        for(auto& p:rows)if(p.tag!=o.me&&seen.insert(p.tag).second)
+            players.push_back({p.name,p.tag,p.clan});
+        catalog->observe(std::move(rows));
+    }
+    Query exact=q;
+    exact.names.clear(); // Never combine a speculative clan and a fuzzy player.
+    if(auto p=choose(players,exact))
+        return report(*p,true,"Короткое название · проверены только известные теги кланов",checked);
+    throw NeedLabels("В известных коротких кланах ник не подтверждён. Можно указать --clan-tag.");
+}
+
 LiveResult LiveSearch::rankings(){
     if(!o.tentative)throw NeedLabels("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
     if(nick.empty()||chars(nick).size()<3)throw NeedLabels("Недостаточно символов для поиска без клана.");
@@ -276,7 +310,6 @@ void LiveSearch::discoverClans(){
            j["members"].number()==int64_t(members.size())&&j["paging"]["cursors"]["after"].text().empty())
             included=members;
     }else{
-        if(chars(clean(q.clan)).size()<3)throw NeedLabels("Для короткого названия нужен тег клана.");
         // A single large page usually saves several round trips. Honor all returned cursors.
         // On HTTP 400 retry the same search once with the older page size.
         set<string> queried;

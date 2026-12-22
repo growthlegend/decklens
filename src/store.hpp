@@ -53,6 +53,7 @@ public:
     vector<SeenPlayer> find(const string& name,const optional<string>& clan={},int limit=20)const;
     // Never use a local hit as proof of the opponent's identity.
     optional<SeenPlayer> hint(const Query&)const;
+    vector<Clan> shortClans(const string& label)const;
     void cacheDeck(const string& id,const string& filter,const History&,int64_t fetched);
     optional<CachedDeck> deck(const string& id,const string& filter,int64_t current)const;
 };

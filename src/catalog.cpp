@@ -60,6 +60,10 @@ optional<SeenPlayer> PlayerCatalog::hint(const Query& q){
     try{return store.hint(q);}
     catch(const Error& e){warn(e);return {};}
 }
+vector<Clan> PlayerCatalog::shortClans(const string& label){
+    try{return store.shortClans(label);}
+    catch(const Error& e){warn(e);return {};}
+}
 optional<CachedDeck> PlayerCatalog::deck(const string& id,const string& mode){
     try{return store.deck(id,mode,std::time(nullptr));}
     catch(const Error& e){warn(e);return {};}

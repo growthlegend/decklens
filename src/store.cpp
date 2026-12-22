@@ -224,6 +224,10 @@ void PlayerStore::write(std::span<const SeenPlayer> rows){
     if(rows.size()>batchSize)throw Error("Слишком большая транзакция игроков.");
     auto s=db->handle();
     db->transaction([&]{
+        // The API rejects text searches shorter than three characters.
+        // Build this sparse index on the first write, including for older DBs.
+        execute(s,R"(CREATE INDEX IF NOT EXISTS short_clans ON clans(name COLLATE NOCASE,seen DESC)
+                      WHERE length(name)<3)");
         Statement player(s,R"(
             INSERT INTO players(tag,name,appearance,clan,clan_key,clan_tag,seen,source)
             VALUES(?,?,?,?,?,?,?,?)
@@ -277,6 +281,19 @@ optional<SeenPlayer> PlayerStore::hint(const Query& q)const{
     auto hits=find(q.name,q.clan,2);
     if(hits.size()!=1||nickKey(hits[0].name)!=nickKey(q.name))return {};
     return hits.front();
+}
+vector<Clan> PlayerStore::shortClans(const string& label)const{
+    auto name=clean(label);
+    if(name.empty()||chars(name).size()>=3)return {};
+    auto s=db->handle();
+    if(!number(s,"SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='short_clans')"))
+        return {};
+    Statement rows(s,R"(SELECT name,tag FROM clans
+        WHERE length(name)<3 AND name=? COLLATE NOCASE ORDER BY seen DESC LIMIT 6)");
+    rows.bind(1,name);
+    vector<Clan> matches;
+    while(rows.next())matches.push_back({rows.text(0),tag(rows.text(1))});
+    return matches;
 }
 void PlayerStore::cacheDeck(const string& id,const string& filter,const History& h,int64_t fetched){
     if(!validMode(filter)||fetched<=0)throw Error("Проверь параметры кэша колоды.");
