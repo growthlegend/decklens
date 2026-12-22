@@ -1,4 +1,5 @@
 #include "multilingual.hpp"
+#include "nickname.hpp"
 #include <tesseract/capi.h>
 #include <omp.h>
 #include <sstream>
@@ -93,6 +94,7 @@ Recognizer::~Recognizer()=default;
 set<string> Recognizer::available(){return loaded.at(groups.front())->available();}
 string Recognizer::description()const{
     string suffix=precise?" + best("+preciseGroup+")":"";
+    if(specialist)suffix+=" + nick/ctc";
     if(groups.size()==1)return groups.front()+suffix;
     size_t count=0;
     for(auto& g:groups)count+=split(g).size();
@@ -179,7 +181,37 @@ void Recognizer::enableNicknameModel(const fs::path& dir){
     try{precise=std::make_unique<Model>(preciseGroup,false,dir.string());}
     catch(const Error& e){cerr<<e.what()<<" Продолжаю с основной моделью.\n";}
 }
+void Recognizer::enableNicknameNet(const fs::path& file){
+    std::error_code ec;
+    if(!automatic||digits||!fs::is_regular_file(file,ec))return;
+    try{specialist=std::make_unique<NicknameNet>(file);}
+    catch(const Error& e){cerr<<e.what()<<" Продолжаю с Tesseract.\n";}
+}
 Hit Recognizer::readName(const Crop& crop,int pass,bool quick){
+    if(!specialist||crop.v.empty())return readTessName(crop,pass,quick);
+    auto learned=specialist->read(crop);
+    if(learned.source=="nick/han"||learned.source=="nick/kor"){
+        // A character outside our small alphabet needs a full script model.
+        // This also applies to the first, time-sensitive frames of a stream.
+        for(auto& group:groups){
+            bool matches=learned.source=="nick/kor"?group=="kor":
+                         group.find("chi_")!=string::npos||group.starts_with("jpn");
+            if(matches){
+                auto decoded=run(group,crop);
+                if(!decoded.first.empty())return decoded;
+            }
+        }
+    }
+    if(learned.first.empty())return readTessName(crop,pass,quick);
+    if(learned.second>=96)return learned;
+    auto standard=readTessName(crop,pass,quick);
+    if(nickKey(standard.first)==nickKey(learned.first)){
+        learned.second=max(standard.second,learned.second);
+        return learned;
+    }
+    return quality(standard)>quality(learned)?standard:learned;
+}
+Hit Recognizer::readTessName(const Crop& crop,int pass,bool quick){
     if(crop.v.empty())return {};
     auto normal=read(crop,pass,quick);
     auto compact=closeGaps(crop);

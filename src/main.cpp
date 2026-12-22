@@ -47,7 +47,7 @@ static void help(){
 Другие источники видео    --airplay, --x11
 Дополнительные параметры  --port 1935, --lang auto|all|eng+rus
                          --pip, --pip-port 8765, --manual-sender, --fast
-                         --nick-lang jpn+eng, --clan-lang ara+eng, --no-examples
+                         --nick-lang jpn+eng, --clan-lang ara+eng, --no-examples, --no-nick-model
                          --mode auto|classic|pvp|pathoflegend, --me '#MYTAG'
                          --clan-tag '#CLANTAG', --debug-api, --dump-ocr DIR
 Любой локальный файл с --video запускает только проверку OCR.
@@ -107,6 +107,7 @@ static Options parse(int argc,char** argv){
         else if(a=="--nick-lang")o.nickLang=next();
         else if(a=="--clan-lang")o.clanLang=next();
         else if(a=="--no-examples")o.noExamples=true;
+        else if(a=="--no-nick-model")o.noNickModel=true;
         else if(a=="--video"){o.video=next();o.preview=true;}
         else if(a=="--dump-ocr"){o.dump=next();if(o.dump.empty())throw Error("Укажи папку для фрагментов.");}
         else if(a=="--help"||a=="-h")o.cmd="help";

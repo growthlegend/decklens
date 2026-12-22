@@ -114,7 +114,7 @@ struct Options {
     string cmd,ip="auto",me,clanTag,mode="auto",lang="auto",video,dump;
     bool live=false,tentative=false;
     int budget=10000;
-    bool noClan=false;
+    bool noClan=false,noNickModel=false;
     bool pip=false,manualSender=false,fast=false,refresh=false,noExamples=false,preview=false,debug=false,trace=false,x11=false,airplay=false,rtmp=false;
     int pipPort=8765,port=1935,runs=0;
     vector<string> args;

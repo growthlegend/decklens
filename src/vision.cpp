@@ -253,8 +253,11 @@ Vision::Vision(const Options& o):folder(o.dump),examples(Json::array()),teaching
     clan=std::make_unique<Recognizer>(installed,o.clanLang.empty()?o.lang:o.clanLang);
     forceSolo=o.noClan;
     allowSolo=forceSolo||o.live||o.preview||o.cmd=="scan";
-    if(!teaching&&o.cmd!="demo")
-        nick->enableNicknameModel(fs::canonical("/proc/self/exe").parent_path()/"models"/"best");
+    if(!teaching&&o.cmd!="demo"){
+        auto root=fs::canonical("/proc/self/exe").parent_path();
+        nick->enableNicknameModel(root/"models"/"best");
+        if(!o.noNickModel)nick->enableNicknameNet(root/"assets"/"nick.bin");
+    }
     language="LSTM · ник "+nick->description()+" · клан "+clan->description();
     if(!folder.empty()&&fs::create_directories(folder))chmod(folder.c_str(),0700);
     auto file=home()/"examples.json";

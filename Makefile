@@ -4,7 +4,7 @@ INC ?= $(shell pkg-config --cflags $(PKGS))
 LIBS ?= $(shell pkg-config --libs $(PKGS)) $(shell pkg-config --libs x11 2>/dev/null)
 CXXFLAGS ?= -O3 -g0
 FLAGS = -std=c++20 -Wall -Wextra -Wpedantic -pthread -fopenmp
-CORE = core search history vision media multilingual index panel live badge store database catalog sync
+CORE = core search history vision media multilingual nickname index panel live badge store database catalog sync
 OBJECTS = $(addprefix build/,$(addsuffix .o,$(CORE)))
 .PHONY: all clean test
 all: decklens
@@ -20,12 +20,13 @@ build/tests: $(OBJECTS) build/tests.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
 build/api build/matches build/ocr build/store-tests: build/%: tests/%.cpp tests/scenarios.hpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
-test: decklens build/tests build/matches build/ocr build/store-tests
+test: decklens build/tests build/matches build/ocr build/store-tests build/nick-eval
 	./build/tests
 	./build/matches
 	./build/store-tests
 	./build/ocr
 	./tests/database.sh
+	./tests/nicks.sh
 	./tests/video.sh
 	./decklens demo
 .PHONY: test-rtmp test-api
@@ -51,3 +52,5 @@ build/store-bench: tests/store-bench.cpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
 bench-db: build/store-bench
 	./build/store-bench
+build/nick-eval: tests/nick-eval.cpp $(OBJECTS)
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
