@@ -101,8 +101,16 @@ static void liveDatabase(){
     check(db.stats().players==3&&db.hint(q).value().tag=="#XYZ","capture the roster and journal opponents");
     calls.clear();
     auto second=lookup();
-    check(second.partial&&calls==vector<string>{"/players/%23XYZ","/players/%23XYZ/battlelog"}&&
-          second.player.tag=="#XYZ"&&!second.source.empty(),"short path rechecks profile and marks possible namesake");
+    check(second.partial&&second.cacheAge>=0&&calls==vector<string>{"/players/%23XYZ"}&&
+          second.player.tag=="#XYZ"&&!second.source.empty()&&second.h.cards==first.h.cards,
+          "reuse a fresh summary only after verifying the current profile");
+    o.mode="pvp";calls.clear();
+    auto otherFilter=lookup();
+    check(otherFilter.partial&&otherFilter.cacheAge<0&&calls==vector<string>{"/players/%23XYZ","/players/%23XYZ/battlelog"},
+          "different filters require independent summaries");
+    o.mode="auto";q.replay=true;calls.clear();
+    check(lookup().partial&&calls.size()==2,"replay never relies on the live deck cache");
+    q.replay=false;
     o.tentative=false;calls.clear();
     check(!lookup().partial&&calls.size()==3&&calls.front().starts_with("/clans?"),
           "strict mode never substitutes a local hint for a complete search");
@@ -127,6 +135,22 @@ static void liveDatabase(){
     tmp.space=defaultReserve;
     catalog.flush();
     check(db.stats().players==3,"low space never breaks the successful lookup");
+}
+
+static void cachedStats(){
+    TempStore tmp;
+    PlayerStore store(tmp.config());
+    auto h=summarize(journal({battle("PvP","Ladder")}),"#XYZ","auto");
+    check(!store.deck("XYZ","auto",1000),"fresh database has no deck");
+    store.cacheDeck("XYZ","auto",h,1000);
+    auto found=store.deck("#XYZ","auto",1001);
+    check(found&&found->age==1&&found->h.cards==h.cards&&found->h.last==h.last,"stored deck round trip");
+    check(!store.deck("#XYZ","classic",1001)&&!store.deck("#OTHER","auto",1001),"mode and tag isolation");
+    check(!store.deck("#XYZ","auto",1000+PlayerStore::deckTTL)&&!store.deck("#XYZ","auto",999),
+          "expired and future entries never get reused");
+    tmp.space=defaultReserve;
+    raises<LowSpace>([&]{store.cacheDeck("XYZ","auto",h,1020);},"reserve also applies to deck statistics");
+    check(store.deck("#XYZ","auto",1021).value().age==21,"previous deck survives failed update");
 }
 
 static void syncTests(){
@@ -189,7 +213,7 @@ static void syncTests(){
 
 int main(){
     try{
-        storeTests();liveDatabase();syncTests();
+        storeTests();liveDatabase();syncTests();cachedStats();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

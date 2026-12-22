@@ -60,6 +60,13 @@ optional<SeenPlayer> PlayerCatalog::hint(const Query& q){
     try{return store.hint(q);}
     catch(const Error& e){warn(e);return {};}
 }
+optional<CachedDeck> PlayerCatalog::deck(const string& id,const string& mode){
+    try{return store.deck(id,mode,std::time(nullptr));}
+    catch(const Error& e){warn(e);return {};}
+}
+void PlayerCatalog::remember(const string& id,const string& mode,const History& h){
+    summary=Summary{id,mode,h,std::time(nullptr)};
+}
 void PlayerCatalog::observe(vector<SeenPlayer> rows){
     // Keep callbacks to libcurl free of disk writes. Limit the memory retained
     // if a large or malformed response arrives in the middle of a search.
@@ -68,6 +75,7 @@ void PlayerCatalog::observe(vector<SeenPlayer> rows){
     pending.insert(pending.end(),std::make_move_iterator(rows.begin()),std::make_move_iterator(rows.end()));
 }
 void PlayerCatalog::flush(){
+    if(pending.empty()&&!summary)return;
     try{
         std::span<const SeenPlayer> rows(pending);
         while(!rows.empty()&&!stop){
@@ -75,8 +83,10 @@ void PlayerCatalog::flush(){
             store.write(rows.first(n));
             rows=rows.subspan(n);
         }
+        if(summary&&!stop)store.cacheDeck(summary->id,summary->mode,summary->h,summary->stamp);
         warned=false;
     }catch(const Error& e){warn(e);}
     pending.clear();
+    summary.reset();
 }
 }

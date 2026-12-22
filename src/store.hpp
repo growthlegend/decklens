@@ -34,6 +34,7 @@ class PlayerStore {
     std::unique_ptr<Impl> db;
 public:
     static constexpr size_t batchSize=128;
+    static constexpr int deckTTL=180;
     explicit PlayerStore(StoreConfig config);
     ~PlayerStore();
     PlayerStore(const PlayerStore&)=delete;
@@ -48,5 +49,7 @@ public:
     vector<SeenPlayer> find(const string& name,const optional<string>& clan={},int limit=20)const;
     // Never use a local hit as proof of the opponent's identity.
     optional<SeenPlayer> hint(const Query&)const;
+    void cacheDeck(const string& id,const string& filter,const History&,int64_t fetched);
+    optional<CachedDeck> deck(const string& id,const string& filter,int64_t current)const;
 };
 }

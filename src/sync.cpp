@@ -39,6 +39,10 @@ SyncReport syncPlayers(PlayerStore& store,const Options& options,const SyncFetch
                 auto log=request("/players/"+url(id)+"/battlelog");
                 if(!log.is(json_type_array))throw Error("Нет журнала игрока "+id);
                 record(battlePlayers(log));
+                try{
+                    auto history=summarize(log,id,options.mode);
+                    store.cacheDeck(id,options.mode,history,std::time(nullptr));
+                }catch(const Miss&){ /* No compatible 1v1 matches in this log. */ }
             }
         }catch(const NotFound&){
             // A deleted tag must not monopolize the front of the queue.

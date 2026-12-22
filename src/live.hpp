@@ -8,6 +8,7 @@ struct LiveResult {
     int checked=0,total=0;
     bool partial=false;
     string source{};
+    int cacheAge=-1;
 };
 // One match only. The caller resets it on success, gap, scene change or timeout.
 struct LiveRetry {

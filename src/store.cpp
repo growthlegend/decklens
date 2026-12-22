@@ -241,4 +241,46 @@ optional<SeenPlayer> PlayerStore::hint(const Query& q)const{
     if(hits.size()!=1||nickKey(hits[0].name)!=nickKey(q.name))return {};
     return hits.front();
 }
+void PlayerStore::cacheDeck(const string& id,const string& filter,const History& h,int64_t fetched){
+    if(!validMode(filter)||fetched<=0)throw Error("Проверь параметры кэша колоды.");
+    auto encoded=encodeHistory(h).dump();
+    if(encoded.size()>65536)throw Error("Слишком большая запись статистики колоды.");
+    auto s=db->handle();
+    db->transaction([&]{
+        // Optional table. Existing player-only databases remain usable, even
+        // with no free space to create a cache.
+        execute(s,R"(
+            CREATE TABLE IF NOT EXISTS decks(
+                tag TEXT NOT NULL, filter TEXT NOT NULL, fetched INTEGER NOT NULL,
+                summary TEXT NOT NULL, PRIMARY KEY(tag,filter)
+            );
+            CREATE INDEX IF NOT EXISTS deck_expiry ON decks(fetched);
+        )");
+        Statement prune(s,R"(
+            DELETE FROM decks WHERE rowid IN
+            (SELECT rowid FROM decks WHERE fetched<=? ORDER BY fetched LIMIT 8)
+        )");
+        prune.bind(1,fetched-deckTTL);prune.run();
+        Statement upsert(s,R"(
+            INSERT INTO decks(tag,filter,fetched,summary) VALUES(?,?,?,?)
+            ON CONFLICT(tag,filter) DO UPDATE SET fetched=excluded.fetched,summary=excluded.summary
+            WHERE excluded.fetched>=decks.fetched
+        )");
+        upsert.bind(1,tag(id));upsert.bind(2,filter);upsert.bind(3,fetched);upsert.bind(4,encoded);
+        upsert.run();
+    });
+}
+optional<CachedDeck> PlayerStore::deck(const string& id,const string& filter,int64_t current)const{
+    auto s=db->handle();
+    if(!validMode(filter)||!number(s,"SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='decks')"))
+        return {};
+    Statement query(s,"SELECT fetched,summary FROM decks WHERE tag=? AND filter=? AND length(summary)<=65536");
+    query.bind(1,tag(id));query.bind(2,filter);
+    if(!query.next())return {};
+    auto fetched=query.number(0);
+    if(fetched<=0||current<fetched||current-fetched>=deckTTL)return {};
+    auto h=decodeHistory(Json::parse(query.text(1)));
+    if(!h)return {};
+    return CachedDeck{std::move(*h),int(current-fetched)};
+}
 }

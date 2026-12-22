@@ -300,8 +300,10 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
     auto render=[&](const LiveResult& answer){
         if(now()>=deadline)throw Miss("Лимит времени исчерпан.");
         if(panel){
-            Player alias{"DeckLens","","",answer.player.approximate};
-            panel->show(alias,answer.h,-1,false,answer.partial);
+            auto detail=answer.h.mode;
+            if(answer.cacheAge>=0)detail+=" · кэш "+to_string(answer.cacheAge)+" с";
+            Player alias{"DeckLens","",detail,answer.player.approximate};
+            panel->show(alias,answer.h,answer.cacheAge,false,answer.partial);
         }
         if(!published){
             if(!answer.source.empty())
@@ -309,7 +311,7 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
             else if(answer.partial)
                 cout<<"НЕ ПРОВЕРЕНО · прочитано составов "<<answer.checked<<" из как минимум "<<answer.total
                     <<". Возможен одноимённый игрок."<<std::endl;
-            display({answer.player,answer.h,-1},o.cmd=="watch"?start:0);
+            display({answer.player,answer.h,answer.cacheAge},o.cmd=="watch"?start:0);
             if(o.cmd=="find")cout<<"Время поиска — "<<std::lround((now()-start)*1000)<<" мс."<<std::endl;
         }else cout<<"Составы проверены. Совпадение одно."<<std::endl;
         published=true;

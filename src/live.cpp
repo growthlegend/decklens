@@ -78,8 +78,13 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
         if(catalog&&path.ends_with("/battlelog"))catalog->observe(battlePlayers(doc));
         return doc;
     };
+    auto history=[&](const Json& data,const string& id){
+        auto h=summarize(data,id,o.mode);
+        if(catalog)catalog->remember(id,o.mode,h);
+        return h;
+    };
     auto report=[&](Player p,bool partial,string from,int count=0){
-        auto h=summarize(read("/players/"+url(p.tag)+"/battlelog"),p.tag,o.mode);
+        auto h=history(read("/players/"+url(p.tag)+"/battlelog"),p.tag);
         checkTime(deadline);
         return LiveResult{std::move(p),std::move(h),count,count,partial,std::move(from)};
     };
@@ -152,7 +157,12 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
            (local->clanTag.empty()||current->clanTag==local->clanTag)){
             Player p{current->name,current->tag,current->clan,
                      fold(current->name)!=fold(q.name)||fold(current->clan)!=fold(q.clan)};
-            return report(p,true,"Тег из локальной базы · профиль совпал, возможен тёзка");
+            string source="Тег из локальной базы · профиль совпал, возможен тёзка";
+            if(!q.replay)if(auto cached=catalog->deck(p.tag,o.mode)){
+                checkTime(deadline);
+                return {p,std::move(cached->h),0,0,true,source,cached->age};
+            }
+            return report(p,true,source);
         }
         if(o.trace)cout<<"Профиль не подтвердил локальную запись. Продолжаю поиск."<<std::endl;
         local.reset();
@@ -356,7 +366,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
                     checkIdentity();
                     auto log=Json::parse(bytes);
                     if(catalog)catalog->observe(battlePlayers(log));
-                    fastHistory=summarize(log,match->tag,o.mode);
+                    fastHistory=history(log,match->tag);
                     checkTime(deadline);
                     if(preview&&o.tentative&&checked<int(list.size()))
                         preview({*match,*fastHistory,checked,int(list.size()),true});
@@ -394,7 +404,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
         throw NeedName("Составы получены. Сверяю ник по новым кадрам без повторных запросов.");
     }
     if(!match)throw Miss("В проверенных составах ник не подтверждён.");
-    auto h=fastHistory?std::move(*fastHistory):summarize(read("/players/"+url(match->tag)+"/battlelog"),match->tag,o.mode);
+    auto h=fastHistory?std::move(*fastHistory):history(read("/players/"+url(match->tag)+"/battlelog"),match->tag);
     checkTime(deadline);
     return {*match,std::move(h),checked,int(list.size()),incomplete};
 }
