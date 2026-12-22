@@ -498,6 +498,26 @@ Player Api::resolve(const Query& q){
                ". Ник не подтверждён."+hint);
 }
 
+bool validMode(const string& mode){
+    return mode=="auto"||mode=="classic"||mode=="pvp"||mode=="pathoflegend";
+}
+
+// "trail" covers many unrelated events. Only the two known 1v1 rulesets
+// played with a collection deck belong in these statistics.
+static string battleMode(const Json& battle){
+    auto type=fold(battle["type"].text());
+    auto deck=fold(battle["deckSelection"].text());
+    if(!deck.empty()&&deck!="collection")return {};
+    if(type=="pvp"||type=="pathoflegend")return type;
+    if(type!="trail"||deck!="collection")return {};
+    auto mode=battle["gameMode"];
+    auto name=fold(mode["name"].text());
+    auto id=mode["id"].number();
+    if(name=="showdown_friendly"||(name.empty()&&id==72000065))return "classic";
+    if(name=="ladder"||(name.empty()&&id==72000006))return "pvp";
+    return {};
+}
+
 History summarize(const Json& log,const string& player,const string& mode){
     if(!log.is(json_type_array))throw Error("API вернул неверный формат журнала.");
     const auto id=tag(player);
@@ -510,9 +530,8 @@ History summarize(const Json& log,const string& player,const string& mode){
     vector<Row> rows;
     string selected=mode;
     for(auto& battle:battles){
-        auto type=fold(battle["type"].text()),d=fold(battle["deckSelection"].text());
-        if((type!="pvp"&&type!="pathoflegend")||(selected!="auto"&&selected!=type)||
-           (!d.empty()&&d!="collection"))continue;
+        auto type=battleMode(battle);
+        if(type.empty()||(selected!="auto"&&selected!=type))continue;
         auto team=battle["team"];
         if(team.size()!=1||battle["opponent"].size()!=1||fold(team.at(0)["tag"].text())!=fold(id))continue;
         auto cards=team.at(0)["cards"];
@@ -520,16 +539,18 @@ History summarize(const Json& log,const string& player,const string& mode){
         Row row;
         for(size_t i=0;i<8;i++){
             auto c=cards.at(i);
-            if(c["id"].number()<=0||c["name"].text().empty())break;
+            auto name=clean(c["name"].text());
+            if(c["id"].number()<=0||name.empty())break;
             auto form=formOf(c);row.ids[form.id]=form.kind;row.forms.push_back(form);
-            row.cards.push_back(clean(c["name"].text()));
+            row.cards.push_back(std::move(name));
         }
         if(row.ids.size()!=8)continue;
         selected=type;row.time=battle["battleTime"].text();rows.push_back(row);
         if(rows.size()==10)break;
     }
     if(rows.empty())throw Miss("Нет подходящих завершённых боёв 1 на 1 с восемью картами.");
-    History h;h.total=rows.size();h.mode=selected=="pvp"?"Кубки":"Рейтинг";
+    History h;h.total=rows.size();
+    h.mode=selected=="pvp"?"Кубки":selected=="classic"?"Классика":"Рейтинг";
     for(auto& r:rows){
         int n=std::count_if(rows.begin(),rows.end(),[&](auto& b){return b.ids==r.ids;});
         if(n>h.count){h.count=n;h.cards=r.cards;h.forms=r.forms;h.last=r.time;}

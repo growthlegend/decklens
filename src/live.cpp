@@ -63,6 +63,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             other.put("team",enemy);other.put("opponent",team);
             for(auto field:{"battleTime","type","deckSelection"})
                 if(!row[field].text().empty())other.put(field,row[field]);
+            if(row["gameMode"].is(json_type_object))other.put("gameMode",row["gameMode"]);
             reversed.push(other);
         }
         vector<Player> pool;

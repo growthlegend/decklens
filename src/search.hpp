@@ -28,6 +28,7 @@ struct History {string mode,last;int count=0,total=0;vector<string> cards;vector
     string message(const string&)const;
 };
 History summarize(const Json&,const string&,const string&);
+bool validMode(const string&);
 bool coherent(const Query&);
 optional<Player> choose(const vector<Player>&,const Query&,const Snapshot* prepared=nullptr);
 class Api {

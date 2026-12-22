@@ -42,7 +42,7 @@ static void help(){
 Дополнительные параметры  --port 1935, --lang auto|all|eng+rus
                          --pip, --pip-port 8765, --manual-sender, --fast
                          --nick-lang jpn+eng, --clan-lang ara+eng, --no-examples
-                         --mode auto|pvp|pathoflegend, --me '#MYTAG'
+                         --mode auto|classic|pvp|pathoflegend, --me '#MYTAG'
                          --clan-tag '#CLANTAG', --debug-api, --dump-ocr DIR
 Любой локальный файл с --video запускает только проверку OCR.
 )";
@@ -111,7 +111,7 @@ static Options parse(int argc,char** argv){
     if(o.pip&&(o.cmd!="watch"||o.preview||o.x11||o.airplay))
         throw Error("--pip предназначен для watch --rtmp. Отдельная проверка — panel --rtmp IP.");
     if(o.port<1024||o.port>65535)throw Error("Допустимый порт от 1024 до 65535.");
-    if(o.mode!="auto"&&o.mode!="pvp"&&o.mode!="pathoflegend")throw Error("Проверь --mode.");
+    if(!validMode(o.mode))throw Error("Проверь --mode. Доступны auto, classic, pvp и pathoflegend.");
     if(o.noExamples&&o.cmd=="learn")throw Error("Убери --no-examples при добавлении примера.");
     int sources=o.rtmp+o.airplay+o.x11+!o.video.empty();
     if(sources>1)throw Error("Выбери один источник кадров.");

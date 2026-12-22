@@ -18,7 +18,7 @@ fs::path FastIndex::groupFile(const string& key)const{
     return directory/("group-"+to_string(id)+".json");
 }
 fs::path FastIndex::deckFile(const string& id,const string& mode)const{
-    if(mode!="auto"&&mode!="pvp"&&mode!="pathoflegend")throw Error("Проверь --mode.");
+    if(!validMode(mode))throw Error("Проверь --mode.");
     return directory/("deck-"+tag(id).substr(1)+"-"+mode+".json");
 }
 void Snapshot::build(){

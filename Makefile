@@ -18,8 +18,11 @@ decklens: $(OBJECTS) build/main.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
 build/tests: $(OBJECTS) build/tests.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
-test: decklens build/tests
+build/matches: tests/matches.cpp tests/scenarios.hpp $(OBJECTS)
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
+test: decklens build/tests build/matches
 	./build/tests
+	./build/matches
 	./decklens demo
 clean:
 	rm -rf build decklens
