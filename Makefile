@@ -4,7 +4,7 @@ INC ?= $(shell pkg-config --cflags $(PKGS))
 LIBS ?= $(shell pkg-config --libs $(PKGS)) $(shell pkg-config --libs x11 2>/dev/null)
 CXXFLAGS ?= -O3 -g0
 FLAGS = -std=c++20 -Wall -Wextra -Wpedantic -pthread -fopenmp
-CORE = core search vision media multilingual index panel live badge store database catalog sync
+CORE = core search history vision media multilingual index panel live badge store database catalog sync
 OBJECTS = $(addprefix build/,$(addsuffix .o,$(CORE)))
 .PHONY: all clean test
 all: decklens

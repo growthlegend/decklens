@@ -14,7 +14,6 @@ struct Snapshot {
     void build();
     optional<Player> exact(const string& name)const;
 };
-struct CachedDeck {History h; int age=0;};
 class FastIndex {
     fs::path directory;
     std::function<int64_t()> seconds;

@@ -132,33 +132,15 @@ optional<CachedDeck> FastIndex::deck(const string& id,const string& mode)const{
         auto j=load(file,true);
         auto t=j["time"].number(),current=seconds();
         if(j["id"].text()!=tag(id)||j["filter"].text()!=mode||!fresh(t,current,deckTTL))return {};
-        auto cards=j["cards"];
-        auto n=j["count"].number(),total=j["total"].number();
-        if(cards.size()!=8||n<=0||n>total||total>10||j["mode"].text().empty())return {};
-        History h{clean(j["mode"].text()),clean(j["last"].text()),int(n),int(total),{}};
-        for(int i=0;i<8;++i){
-            auto row=cards.at(i);
-            auto card=clean(row["name"].text());
-            h.forms.push_back(formOf(row));
-            if(card.empty())return {};
-            h.cards.push_back(card);
-        }
-        return CachedDeck{std::move(h),int(current-t)};
+        auto h=decodeHistory(j);
+        if(!h)return {};
+        return CachedDeck{std::move(*h),int(current-t)};
     }catch(const Error&){return {};}
 }
 void FastIndex::storeDeck(const string& id,const string& mode,const History& h){
-    if(h.cards.size()!=8||h.count<1||h.count>h.total||h.total>10)throw Error("Некорректная статистика.");
-    auto j=Json::object(),cards=Json::array();
-    for(size_t i=0;i<h.cards.size();++i){
-        auto f=i<h.forms.size()?h.forms[i]:Form{};
-        auto card=Json::object(),urls=Json::object();
-        card.put("name",Json::str(h.cards[i]));
-        card.put("id",Json::num(f.id));card.put("evolutionLevel",Json::num(f.kind));
-        urls.put("medium",Json::str(f.image));card.put("iconUrls",urls);cards.push(card);
-    }
-    j.put("cards",cards);j.put("mode",Json::str(h.mode));j.put("last",Json::str(h.last));
+    auto j=encodeHistory(h);
     j.put("filter",Json::str(mode));j.put("id",Json::str(tag(id)));
-    j.put("count",Json::num(h.count));j.put("total",Json::num(h.total));j.put("time",Json::num(seconds()));
+    j.put("time",Json::num(seconds()));
     save(deckFile(id,mode),j);
 }
 bool PairGate::add(const Reading& r,double stamp){

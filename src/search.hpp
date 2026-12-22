@@ -27,6 +27,9 @@ struct Query {
 struct History {string mode,last;int count=0,total=0;vector<string> cards;vector<Form> forms{};
     string message(const string&)const;
 };
+struct CachedDeck {History h; int age=0;};
+Json encodeHistory(const History&);
+optional<History> decodeHistory(const Json&);
 History summarize(const Json&,const string&,const string&);
 bool validMode(const string&);
 bool coherent(const Query&);
