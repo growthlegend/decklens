@@ -219,6 +219,7 @@ static string request(const string& endpoint,const string& token,const string& p
     if(status!=CURLE_OK)throw Error(service+" — "+curl_easy_strerror(status));
     long http=0;curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&http);
     if(http==400&&until>0)throw BadQuery("API отклонил параметры поиска.");
+    if(game&&(http==404||http==410))throw NotFound("Clash Royale — HTTP "+to_string(http)+".");
     if(http==429)throw Error(service+" — лимит запросов, подожди.");
     if(http==403||http==401)throw Error(service+(game?" — проверь ключ и внешний IP.":" — проверь токен и доступ к чату."));
     if(http<200||http>=300)throw Error(service+" — HTTP "+to_string(http)+". Запрос не завершён.");
@@ -333,6 +334,7 @@ void gameBatch(const string& key,const vector<string>& paths,double until,
                 continue;
             }
             if(status==400)throw BadQuery("API отклонил параметры поиска.");
+            if(status==404||status==410)throw NotFound("Clash Royale — HTTP "+to_string(status)+".");
             if(status==429)throw Error("Clash Royale — лимит запросов, подожди.");
             if(status==403||status==401)throw Error("Clash Royale — проверь ключ и внешний IP.");
             if(status<200||status>=300)throw Error("Clash Royale — HTTP "+to_string(status)+".");

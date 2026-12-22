@@ -1,5 +1,6 @@
 #include "live.hpp"
 #include "matcher.hpp"
+#include "catalog.hpp"
 #include <tuple>
 namespace dl {
 namespace {
@@ -53,7 +54,8 @@ bool LiveAttempts::admit(const Query& q){
     return true;
 }
 LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& ranks,
-                      double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,LiveRetry* retry){
+                      double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,
+                      LiveRetry* retry,PlayerCatalog* catalog){
     Query q=initial;
     string nick=nickKey(q.name);
     const string key=clanKey(q.clan);
@@ -73,6 +75,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
         auto doc=Json::parse(fetch(path,deadline));
         slowest=max(slowest,now()-start);
         checkTime(deadline);
+        if(catalog&&path.ends_with("/battlelog"))catalog->observe(battlePlayers(doc));
         return doc;
     };
     auto report=[&](Player p,bool partial,string from,int count=0){
@@ -127,6 +130,33 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             }
         }
     }
+    optional<SeenPlayer> local;
+    if(catalog&&o.clanTag.empty()&&!nick.empty()&&(!solo||chars(nick).size()>=3)){
+        checkTime(deadline);
+        local=catalog->hint(q);
+        if(local&&local->tag==o.me)local.reset();
+        if(o.trace)cout<<(local?"Локальный кандидат · нужна проверка":"В базе нет однозначной пары")<<std::endl;
+    }
+    if(local&&o.tentative){
+        // A stored pair is never evidence of global uniqueness. Verify the
+        // current name and clan before spending a request on the battle log.
+        optional<SeenPlayer> current;
+        try{
+            auto profile=read("/players/"+url(local->tag));
+            if(fold(profile["tag"].text())==fold(local->tag)&&!profile["name"].text().empty()){
+                current=readPlayer(profile,Source::Profile);
+                catalog->observe({*current});
+            }
+        }catch(const NotFound&){ /* The current clan search may still succeed. */ }
+        if(current&&nickKey(current->name)==nick&&clanKey(current->clan)==key&&
+           (local->clanTag.empty()||current->clanTag==local->clanTag)){
+            Player p{current->name,current->tag,current->clan,
+                     fold(current->name)!=fold(q.name)||fold(current->clan)!=fold(q.clan)};
+            return report(p,true,"Тег из локальной базы · профиль совпал, возможен тёзка");
+        }
+        if(o.trace)cout<<"Профиль не подтвердил локальную запись. Продолжаю поиск."<<std::endl;
+        local.reset();
+    }
     if(solo){
         if(!o.tentative)throw NeedLabels("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
         if(nick.empty()||chars(nick).size()<3)throw NeedLabels("Недостаточно символов для поиска без клана.");
@@ -138,6 +168,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             auto data=Json::parse(body),rows=data["items"];
             if(!rows.is(json_type_array))throw Miss("Рейтинг игроков недоступен.");
             ++available;
+            if(catalog)catalog->observe(rankedPlayers(rows));
             for(size_t k=0;k<rows.size();++k){
                 auto row=rows.at(k);
                 if(!row["clan"]["tag"].text().empty()||!row["clan"]["name"].text().empty())continue;
@@ -219,9 +250,12 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
     if(list.empty())throw NeedLabels("По прочитанному названию нет подходящих кланов.");
     // The badge and clan activity only change the order of network requests.
     // They never identify a player, and never exclude a clan.
-    std::stable_sort(list.begin(),list.end(),[](auto& a,auto& b){
-        return std::tuple(a.emblem,!a.same,!a.active,-max(int64_t(0),a.score),-max(int64_t(0),a.members))<
-               std::tuple(b.emblem,!b.same,!b.active,-max(int64_t(0),b.score),-max(int64_t(0),b.members));
+    std::stable_sort(list.begin(),list.end(),[&](auto& a,auto& b){
+        auto priority=[&](auto& c){
+            return std::tuple(local&&c.id!=local->clanTag,c.emblem,!c.same,!c.active,
+                              -max(int64_t(0),c.score),-max(int64_t(0),c.members));
+        };
+        return priority(a)<priority(b);
     });
     if(o.trace)cout<<"Кланов для проверки — "<<list.size()<<(more?"+":"")
                    <<" · возможных эмблем — "<<ranks.size()<<std::endl;
@@ -253,12 +287,13 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
     auto inspect=[&](size_t i,const Json& members){
         size_t firstNew=players.size();
         auto& clan=list.at(i);
+        if(catalog)catalog->observe(rosterPlayers({clan.name,clan.id},members));
         ++checked;
         for(size_t k=0;k<members.size();k++){
             auto row=members.at(k);
             string id=tag(row["tag"].text()),name=clean(row["name"].text());
             if(name.empty())throw Error("Участник без имени в ответе API.");
-            if(!ids.insert(id).second)continue;
+            if(id==o.me||!ids.insert(id).second)continue;
             players.push_back({name,id,clan.name,fold(clan.name)!=fold(q.clan)});
             if(!nick.empty()&&nickKey(name)==nick){
                 if(match)throw Ambiguous("Ник повторяется у разных игроков. Пропускаю.");
@@ -319,7 +354,9 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
                 priority.ready=[&](const string& bytes){
                     checkTime(deadline);
                     checkIdentity();
-                    fastHistory=summarize(Json::parse(bytes),match->tag,o.mode);
+                    auto log=Json::parse(bytes);
+                    if(catalog)catalog->observe(battlePlayers(log));
+                    fastHistory=summarize(log,match->tag,o.mode);
                     checkTime(deadline);
                     if(preview&&o.tentative&&checked<int(list.size()))
                         preview({*match,*fastHistory,checked,int(list.size()),true});

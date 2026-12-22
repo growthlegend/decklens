@@ -1,6 +1,7 @@
 #pragma once
 #include "search.hpp"
 namespace dl {
+class PlayerCatalog;
 struct LiveResult {
     Player player;
     History h;
@@ -30,5 +31,5 @@ using PublishLive=std::function<void(const LiveResult&)>;
 using TimedFetch=std::function<string(const string&,double)>;
 LiveResult lookupLive(const Options&,const Query&,const vector<int>& badgeRanks,
                       double deadline,const TimedFetch&,const BatchFetch& batch={},
-                      const PublishLive& preview={},LiveRetry* retry=nullptr);
+                      const PublishLive& preview={},LiveRetry* retry=nullptr,PlayerCatalog* catalog=nullptr);
 }

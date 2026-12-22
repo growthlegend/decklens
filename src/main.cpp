@@ -2,7 +2,7 @@
 #include "live.hpp"
 #include "index.hpp"
 #include "search.hpp"
-#include "store.hpp"
+#include "catalog.hpp"
 #include "vision.hpp"
 #include <csignal>
 #include <iomanip>
@@ -19,13 +19,14 @@ static void help(){
   ./decklens learn 'Имя✨' 'Клан' --rtmp 192.168.31.17
   ./decklens ping
   ./decklens clans 'АВС123' --debug-api
-  ./decklens watch --live --rtmp 192.168.31.17 --pip [--tentative] [--budget-ms 10000]
+  ./decklens watch --live --rtmp 192.168.31.17 --pip [--db] [--tentative] [--budget-ms 10000]
   ./decklens find AIRON JAPAN --live [--tentative] [--debug-api]
   ./decklens watch --live --tentative --me '#MYTAG' --pip --rtmp 192.168.31.17
   ./decklens find 'A i r o n' --live --tentative --no-clan [--me '#MYTAG']
   ./decklens db status [--db-path FILE]
   ./decklens db import players.jsonl [--reserve-gib 200]
   ./decklens db find 'Nickname' ['Clan Name' | --no-clan]
+  ./decklens find AIRON JAPAN --live --tentative --db [--db-path FILE]
   ./decklens scan screenshot.png --debug-ocr [--no-clan]
   ./decklens badges catalog.json badges/
   ./decklens warm JAPAN [AIRON] [--refresh]
@@ -118,7 +119,7 @@ static Options parse(int argc,char** argv){
         throw Error("Проверь команду db в ./decklens help");
     }
     if(reserveSpecified&&!o.db)throw Error("--reserve-gib требует --db или команду db.");
-    if(o.db)throw Error("Используй команду db для доступа к базе игроков.");
+    if(o.db&&!o.live)throw Error("--db требует watch или find с --live.");
     if(o.pipPort<1024||o.pipPort>65535||(o.pip&&o.pipPort==o.port))throw Error("Проверь отдельный порт панели --pip-port.");
     if(o.noClan&&(o.cmd!="watch"&&o.cmd!="scan"&&o.cmd!="find"))throw Error("--no-clan доступен в watch, scan и find.");
     if(o.noClan&&(!o.clanTag.empty()||(!o.live&&!o.preview&&o.cmd!="scan")))throw Error("--no-clan требует --live или проверку OCR без --clan-tag.");
@@ -281,7 +282,7 @@ static string display(const Answer& result,double start=0){
     return msg;
 }
 static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
-                    const Settings& settings,Panel* panel,double start,LiveRetry* retry=nullptr){
+                    const Settings& settings,Panel* panel,double start,PlayerCatalog* catalog,LiveRetry* retry=nullptr){
     double deadline=start+o.budget*.001;
     auto batch=[&](const vector<string>& paths,double until,const OnReply& receiver,PriorityRequest& urgent){
         gameBatch(settings.key,paths,until,receiver,o.trace,&urgent);
@@ -309,20 +310,23 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
             string body;
             gameBatch(settings.key,{path},until,[&](size_t,const string& bytes){body=bytes;return false;},o.trace);
             return body;
-        },batch,render,retry);
+        },batch,render,retry,catalog);
         if(!published||!answer.partial)render(answer);
+        if(catalog)catalog->flush();
     }catch(const Error&){
         if(published)cout<<"Предварительный прогноз отозван."<<std::endl;
+        if(catalog&&!retry)catalog->flush();
         throw;
     }
 }
-static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* idx){
+static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* idx,PlayerCatalog* catalog){
     auto boxes=layout();
     Vision vision(o);
     cout<<"DeckLens 5.5 · OCR "<<vision.language<<". Выход — Ctrl+C.\n";
     if(o.preview)cout<<"Только проверка OCR. Запросов в Clash Royale и Telegram не будет.\n";
     if(o.live){
-        cout<<"Прямой поиск · "<<o.budget<<" мс от первого читаемого кадра · без базы и Telegram.\n";
+        cout<<"Прямой поиск · "<<o.budget<<" мс от первого читаемого кадра · "
+            <<(catalog?"с локальной базой":"без базы")<<" · без Telegram.\n";
         if(o.tentative)cout<<"Разрешён предварительный прогноз при неполной проверке составов.\n";
     }
     if(o.live||o.debug){
@@ -373,10 +377,12 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         live={};
         if(panel)panel->clear(true);
         if(!stop)cout<<"Нет прогноза · "<<reason<<" ("<<std::lround((now()-first)*1000)<<" мс)."<<std::endl;
+        if(catalog)catalog->flush();
     };
     auto gap=[&]{
         if(last<0)return;
         if(panel)panel->clear();
+        if(catalog)catalog->flush();
         ++round;done=false;previous=-1;passes=0;last=lastLabel=-1000;
         tracker.clear();gate.reset();votes.reset();live={};
     };
@@ -444,7 +450,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
             };
             done=true;
             try{
-                runLive(o,*q,votes.best(q->clan),settings,panel.get(),first,&retry);
+                runLive(o,*q,votes.best(q->clan),settings,panel.get(),first,catalog,&retry);
                 live={};
             }catch(const NeedLabels& e){
                 live.reason=e.what();
@@ -548,6 +554,16 @@ static void run(const Options& o){
     }
     if(o.cmd=="setup")return setup();
     auto settings=o.preview?Settings{}:Settings::read();
+    std::unique_ptr<PlayerStore> store;
+    std::unique_ptr<PlayerCatalog> catalog;
+    if(o.db){
+        try{
+            auto config=storeConfig(o);
+            store=std::make_unique<PlayerStore>(config);
+            catalog=std::make_unique<PlayerCatalog>(*store);
+            cout<<"Локальная база — "<<config.file.string()<<" · резерв "<<o.reserve<<" ГиБ.\n";
+        }catch(const Error& e){cerr<<e.what()<<" Продолжаю поиск без базы.\n";}
+    }
     std::unique_ptr<FastIndex> idx;
     if(o.fast&&!o.preview)idx=std::make_unique<FastIndex>();
     Api api(o,[&](const string& path){return get_game(settings.key,path);},idx.get());
@@ -561,7 +577,7 @@ static void run(const Options& o){
         }
         return;
     }
-    if(o.cmd=="watch")return watch(o,api,settings,idx.get());
+    if(o.cmd=="watch")return watch(o,api,settings,idx.get(),catalog.get());
     if(o.cmd=="ping"){
         settings.notify("Тест · "+example().message("Nova"));cout<<"Telegram принял сообщение.\n";return;
     }
@@ -581,7 +597,7 @@ static void run(const Options& o){
     else if(o.cmd=="find"){
         Query q;q.name=clean(a);q.clan=o.noClan?"":clean(o.args[1]);q.manual=true;
         if(q.name.empty())throw Error("Нужен ник.");
-        if(o.live)return runLive(o,q,{},settings,nullptr,now());
+        if(o.live)return runLive(o,q,{},settings,nullptr,now(),catalog.get());
         display(fetchAnswer(api,api.resolve(q),o,idx.get()));
     }
 }

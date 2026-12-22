@@ -31,6 +31,7 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 using Error = std::runtime_error;
 struct BadQuery : Error {using Error::Error;};
+struct NotFound : Error {using Error::Error;};
 struct Miss : Error {using Error::Error;};
 struct Ambiguous : Miss {using Miss::Miss;};
 struct NeedName : Miss {using Miss::Miss;};
