@@ -299,12 +299,8 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
     bool published=false;
     auto render=[&](const LiveResult& answer){
         if(now()>=deadline)throw Miss("Лимит времени исчерпан.");
-        if(panel){
-            auto detail=answer.h.mode;
-            if(answer.cacheAge>=0)detail+=" · кэш "+to_string(answer.cacheAge)+" с";
-            Player alias{"DeckLens","",detail,answer.player.approximate};
-            panel->show(alias,answer.h,answer.cacheAge,false,answer.partial);
-        }
+        if(panel)panel->show(answer.player,answer.h,answer.cacheAge,
+                             answer.partial?PanelView::Tentative:PanelView::Live);
         if(!published){
             if(!answer.source.empty())
                 cout<<(answer.partial?"НЕ ПРОВЕРЕНО · ":"")<<answer.source<<std::endl;
@@ -558,7 +554,7 @@ static void run(const Options& o){
     if(!o.preview)init_network();
     if(o.cmd=="panel"){
         Panel panel(o);
-        panel.show({"Nova","#DEMO","North Star"},example(),-1,true);
+        panel.show({"Nova","#DEMO","North Star"},example(),-1,PanelView::Demo);
         cout<<"Демо панели · выход Ctrl+C."<<std::endl;
         while(!stop)std::this_thread::sleep_for(std::chrono::milliseconds(100));
         return;

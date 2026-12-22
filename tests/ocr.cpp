@@ -1,3 +1,4 @@
+#include "panel.hpp"
 #include "vision.hpp"
 #include "scenarios.hpp"
 using namespace scenarios;
@@ -18,7 +19,7 @@ static Image replayFrame(const Image& src,bool withClan){
     copy({703,91,92,34},690,top+82);
     return dst;
 }
-static void expectReading(Vision& vision,const Image& img,const string& name,const string& clan,bool replay){
+static Query expectReading(Vision& vision,const Image& img,const string& name,const string& clan,bool replay){
     Tracker tracker;
     optional<Query> q;
     for(int i=0;i<6&&!q;++i){
@@ -30,16 +31,57 @@ static void expectReading(Vision& vision,const Image& img,const string& name,con
     check(q&&q->name==name&&q->clan==clan&&q->replay==replay,
           "OCR "+name+" / "+clan+" ("+(replay?"replay":"live")+") got "+
           (q?q->name+" / "+q->clan:vision.reason));
+    return *q;
 }
+static void pipeline(const Query& q){
+    Options o;o.live=true;o.me="#OWN";
+    for(auto [filter,type,game,label]:{
+        std::tuple{"pvp","PvP","Ladder","Кубки"},
+        std::tuple{"pathoflegend","pathOfLegend","Ranked1v1_NewArena","Рейтинг"},
+        std::tuple{"classic","trail","Showdown_Friendly","Классика"}}){
+        o.mode=filter;
+        auto event=battle(type,game);
+        auto player=event["team"];
+        player.at(0)["cards"].at(1).put("evolutionLevel",Json::num(1));
+        player.at(0)["cards"].at(3).put("evolutionLevel",Json::num(2));
+        if(q.replay){
+            auto opponent=event["opponent"];
+            event.put("opponent",player);event.put("team",opponent);
+        }
+        auto request=[&](const string& path,double)->string{
+            if(q.replay&&path=="/players/%23OWN/battlelog")return journal({event}).dump();
+            if(!q.replay&&path=="/clans?name=North%20Star&limit=400")
+                return R"({"items":[{"name":"North Star","tag":"#ST1"}]})";
+            if(!q.replay&&path=="/clans/%23ST1/members")
+                return R"({"items":[{"name":"Nova","tag":"#XYZ"}]})";
+            if(!q.replay&&path=="/players/%23XYZ/battlelog")return journal({event}).dump();
+            throw Error("Unexpected request in OCR pipeline "+path);
+        };
+        auto answer=lookupLive(o,q,{},now()+2,request);
+        auto data=panelPayload(answer.player,answer.h,-1,PanelView::Live);
+        auto cards=data["cards"];
+        check(cards.size()==8&&cards.at(1)["form"].number()==1&&cards.at(3)["form"].number()==2,
+              "OCR to panel preserves 8 cards, evolution and hero");
+        check(data["subtitle"].text()==label&&data["rate"].text()=="1/1"&&!data["tentative"].yes(),
+              "panel reports the actual sample and mode");
+        auto text=data.dump();
+        check(text.find("Nova")==string::npos&&text.find("#XYZ")==string::npos&&text.find("North Star")==string::npos,
+              "live panel does not leak identities");
+        auto tentative=panelPayload(answer.player,answer.h,12,PanelView::Tentative);
+        check(tentative["source"].text()=="НЕ ПРОВЕРЕНО"&&tentative["tentative"].yes()&&
+              tentative["subtitle"].text().find("12 с")!=string::npos,"visible cache and tentative warnings");
+    }
+}
+
 int main(){
     try{
         Options opts;opts.live=true;opts.lang="eng";opts.noExamples=true;
         Vision v(opts);
         auto img=still("tests/frame.png");
-        expectReading(v,img,"Nova","North Star",false);
+        pipeline(expectReading(v,img,"Nova","North Star",false));
         expectReading(v,still("tests/spaced.png"),"panda eyes","North Star",false);
         expectReading(v,still("tests/noclan.png"),"Airon","",false);
-        expectReading(v,replayFrame(img,true),"Nova","North Star",true);
+        pipeline(expectReading(v,replayFrame(img,true),"Nova","North Star",true));
         expectReading(v,replayFrame(img,false),"Nova","",true);
         // A red patch below the normal timer is not necessarily a replay.
         for(int y=160;y<200;++y)for(int x=545;x<728;++x){

@@ -317,21 +317,37 @@ void Panel::clear(bool missed){
     s.missed=missed;s.state="null";++s.version;
     s.links={};s.names={};s.notify();
 }
-void Panel::show(const Player& p,const History& h,int age,bool demo,bool tentative){
-    auto& s=*server;
-    Json doc=Json::object(),cards=Json::array();
-    doc.put("name",Json::str(p.name));doc.put("clan",Json::str(p.clan));
+Json panelPayload(const Player& p,const History& h,int age,PanelView view){
+    if(h.cards.size()!=8||h.count<1||h.count>h.total)throw Error("Неполная колода для панели.");
+    const bool tentative=view==PanelView::Tentative;
+    const bool live=view==PanelView::Live||tentative;
+    auto subtitle=live?h.mode:p.clan;
+    if(live&&age>=0)subtitle+=" · кэш "+to_string(age)+" с";
+    auto doc=Json::object(),cards=Json::array();
+    doc.put("name",Json::str(live?"DeckLens":p.name));
+    doc.put("subtitle",Json::str(subtitle));
     doc.put("tentative",Json::num(tentative));
-    doc.put("source",Json::str(tentative?"НЕ ПРОВЕРЕНО":demo?"ДЕМО":(p.approximate?"≈ ПРОГНОЗ":"ПРОГНОЗ")));
+    auto source=tentative?"НЕ ПРОВЕРЕНО":view==PanelView::Demo?"ДЕМО":(p.approximate?"≈ ПРОГНОЗ":"ПРОГНОЗ");
+    doc.put("source",Json::str(source));
     doc.put("rate",Json::str(to_string(h.count)+"/"+to_string(h.total)));
     doc.put("age",Json::num(age));
-    std::lock_guard g(s.lock);
-    for(size_t i=0;i<h.cards.size()&&i<8;++i){
-        auto info=i<h.forms.size()?h.forms[i]:Form{};
-        s.links[i]=info.image;s.names[i]=h.cards[i];
+    for(size_t i=0;i<h.cards.size();++i){
         auto card=Json::object();
-        card.put("title",Json::str(labelFor(h.cards[i])));card.put("form",Json::num(info.kind));cards.push(card);
+        card.put("title",Json::str(labelFor(h.cards[i])));
+        card.put("form",Json::num(i<h.forms.size()?h.forms[i].kind:0));
+        cards.push(card);
     }
-    doc.put("cards",cards);s.missed=false;s.state=doc.dump();++s.version;s.notify();
+    doc.put("cards",cards);
+    return doc;
+}
+void Panel::show(const Player& p,const History& h,int age,PanelView view){
+    auto state=panelPayload(p,h,age,view).dump();
+    auto& s=*server;
+    std::lock_guard g(s.lock);
+    for(size_t i=0;i<h.cards.size();++i){
+        s.links[i]=i<h.forms.size()?h.forms[i].image:"";
+        s.names[i]=h.cards[i];
+    }
+    s.missed=false;s.state=std::move(state);++s.version;s.notify();
 }
 }

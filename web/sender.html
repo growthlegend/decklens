@@ -25,9 +25,9 @@ function draw(){
  const bg=g.createLinearGradient(0,0,800,540);bg.addColorStop(0,'#1b2230');bg.addColorStop(1,'#0d1017');box(0,0,800,532,0,bg);
  const ready=!!deck;
  box(24,33,18,18,9,deck?.tentative?'#ffbf4c':ready?'#54e1b5':'#8592ad');
- if(ready&&deck.clan){
+ if(ready&&deck.subtitle){
    text(deck.name,56,28,35,800,'#fafbff',338);
-   text(deck.clan,57,62,23,700,'#b3c0d8',335);
+   text(deck.subtitle,57,62,23,700,'#b3c0d8',335);
  }else text(ready?deck.name:'DeckLens',56,41,39,800,'#fafbff',325);
  if(ready){
    text(deck.source,640,43,23,800,deck.tentative?'#ffbf4c':'#a4b0c5',248,'right');
