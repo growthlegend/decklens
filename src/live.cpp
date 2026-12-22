@@ -53,89 +53,128 @@ bool LiveAttempts::admit(const Query& q){
     lastNames=std::move(names);
     return true;
 }
-LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& ranks,
-                      double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,
-                      LiveRetry* retry,PlayerCatalog* catalog){
-    Query q=initial;
-    string nick=nickKey(q.name);
-    const string key=clanKey(q.clan);
-    if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
-    auto labels=clanLabels(q);
-    if(labels.empty())throw NeedLabels("Не совпадают ники на разных кадрах.");
+namespace {
+// One object per network pass. The deadline, current reading and transport
+// are shared across stages. No game-specific state survives a completed pass.
+class LiveSearch {
+    const Options& o;
+    const vector<int>& ranks;
+    const double deadline;
+    const TimedFetch& fetch;
+    const BatchFetch& batch;
+    const PublishLive& preview;
+    LiveRetry* retry;
+    PlayerCatalog* catalog;
+    Query q;
+    string nick;
+    const string key;
+    const bool solo;
+    const vector<string> labels;
     set<string> keys;
-    for(auto& label:labels)keys.insert(clanKey(label));
+    optional<SeenPlayer> local;
     vector<Candidate> list;
-    set<string> known;
     bool more=false;
     Json included;
     double slowest=0;
-    auto read=[&](const string& path){
-        checkTime(deadline);
-        auto start=now();
-        auto doc=Json::parse(fetch(path,deadline));
-        slowest=max(slowest,now()-start);
-        checkTime(deadline);
-        if(catalog&&path.ends_with("/battlelog"))catalog->observe(battlePlayers(doc));
-        return doc;
-    };
-    auto history=[&](const Json& data,const string& id){
-        auto h=summarize(data,id,o.mode);
-        if(catalog)catalog->remember(id,o.mode,h);
-        return h;
-    };
-    auto report=[&](Player p,bool partial,string from,int count=0){
-        auto h=history(read("/players/"+url(p.tag)+"/battlelog"),p.tag);
-        checkTime(deadline);
-        return LiveResult{std::move(p),std::move(h),count,count,partial,std::move(from)};
-    };
+
+    Json read(const string& path);
+    History history(const Json& data,const string& id);
+    LiveResult report(Player,bool partial,string from,int count=0);
+    optional<LiveResult> recentEncounter();
+    optional<LiveResult> localCandidate();
+    LiveResult rankings();
+    void discoverClans();
+    LiveResult probeRosters();
+public:
+    LiveSearch(const Options& opts,const Query& initial,const vector<int>& badges,double until,
+               const TimedFetch& request,const BatchFetch& parallel,const PublishLive& publish,
+               LiveRetry* retained,PlayerCatalog* db):
+        o(opts),ranks(badges),deadline(until),fetch(request),batch(parallel),preview(publish),
+        retry(retained),catalog(db),q(initial),nick(nickKey(q.name)),key(clanKey(q.clan)),
+        solo(key.empty()),labels(clanLabels(q)){}
+    LiveResult run();
+};
+
+LiveResult LiveSearch::run(){
+    checkTime(deadline);
+    if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
+    if(labels.empty())throw NeedLabels("Не совпадают ники на разных кадрах.");
+    for(auto& label:labels)keys.insert(clanKey(label));
     if(retry&&retry->key==key&&!key.empty()&&!retry->players.empty()){
         if(auto p=choose(retry->players,q))return report(*p,false,"",retry->checked);
         throw NeedName("Уточняю ник по уже полученным составам.");
     }
-    const bool solo=key.empty();
-    // In a replay the user's own log can identify a player in a single
-    // request, including an opponent who is not a member of any clan.
-    if(!o.me.empty()&&o.clanTag.empty()&&(q.replay||solo)){
-        auto me=tag(o.me);
-        auto data=read("/players/"+url(me)+"/battlelog");
-        if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
-        map<string,Player> candidates;
-        auto reversed=Json::array();
-        for(size_t i=0;i<data.size();++i){
-            auto row=data.at(i),team=row["team"],enemy=row["opponent"];
-            if(team.size()!=1||enemy.size()!=1||fold(team.at(0)["tag"].text())!=fold(me))continue;
-            auto p=enemy.at(0);
-            auto group=clean(p["clan"]["name"].text()),name=clean(p["name"].text());
-            if(name.empty()||!keys.contains(clanKey(group))||p["tag"].text().empty())continue;
-            auto id=tag(p["tag"].text());
-            candidates[id]={name,id,group};
-            auto other=Json::object();
-            other.put("team",enemy);other.put("opponent",team);
-            for(auto field:{"battleTime","type","deckSelection"})
-                if(!row[field].text().empty())other.put(field,row[field]);
-            if(row["gameMode"].is(json_type_object))other.put("gameMode",row["gameMode"]);
-            reversed.push(other);
+    if(!o.me.empty()&&o.clanTag.empty()&&(q.replay||solo))
+        if(auto answer=recentEncounter())return std::move(*answer);
+    if(auto answer=localCandidate())return std::move(*answer);
+    if(solo)return rankings();
+    discoverClans();
+    return probeRosters();
+}
+
+Json LiveSearch::read(const string& path){
+    checkTime(deadline);
+    auto start=now();
+    auto doc=Json::parse(fetch(path,deadline));
+    slowest=max(slowest,now()-start);
+    checkTime(deadline);
+    if(catalog&&path.ends_with("/battlelog"))catalog->observe(battlePlayers(doc));
+    return doc;
+}
+History LiveSearch::history(const Json& data,const string& id){
+    auto h=summarize(data,id,o.mode);
+    if(catalog)catalog->remember(id,o.mode,h);
+    return h;
+}
+LiveResult LiveSearch::report(Player p,bool partial,string from,int count){
+    auto h=history(read("/players/"+url(p.tag)+"/battlelog"),p.tag);
+    checkTime(deadline);
+    return LiveResult{std::move(p),std::move(h),count,count,partial,std::move(from)};
+}
+
+optional<LiveResult> LiveSearch::recentEncounter(){
+    auto me=tag(o.me);
+    auto data=read("/players/"+url(me)+"/battlelog");
+    if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
+    map<string,Player> candidates;
+    auto reversed=Json::array();
+    for(size_t i=0;i<data.size();++i){
+        auto row=data.at(i),team=row["team"],enemy=row["opponent"];
+        if(team.size()!=1||enemy.size()!=1||fold(team.at(0)["tag"].text())!=fold(me))continue;
+        auto p=enemy.at(0);
+        auto group=clean(p["clan"]["name"].text()),name=clean(p["name"].text());
+        if(name.empty()||!keys.contains(clanKey(group))||p["tag"].text().empty())continue;
+        auto id=tag(p["tag"].text());
+        candidates[id]={name,id,group};
+        auto other=Json::object();
+        other.put("team",enemy);other.put("opponent",team);
+        for(auto field:{"battleTime","type","deckSelection"})
+            if(!row[field].text().empty())other.put(field,row[field]);
+        if(row["gameMode"].is(json_type_object))other.put("gameMode",row["gameMode"]);
+        reversed.push(other);
+    }
+    vector<Player> pool;
+    for(auto& [id,p]:candidates)pool.push_back(p);
+    if(auto p=choose(pool,q)){
+        if(q.replay){
+            try{
+                auto h=summarize(reversed,p->tag,o.mode);
+                checkTime(deadline);
+                return LiveResult{*p,std::move(h),0,0,false,"Твой журнал · завершённые встречи с этим игроком"};
+            }catch(const Miss&){checkTime(deadline);}
+            return report(*p,false,"Тег найден в твоём журнале");
         }
-        vector<Player> pool;
-        for(auto& [id,p]:candidates)pool.push_back(p);
-        if(auto p=choose(pool,q)){
-            if(q.replay){
-                try{
-                    auto h=summarize(reversed,p->tag,o.mode);
-                    checkTime(deadline);
-                    return {*p,std::move(h),0,0,false,"Твой журнал · завершённые встречи с этим игроком"};
-                }catch(const Miss&){checkTime(deadline);}
-                return report(*p,false,"Тег найден в твоём журнале");
-            }
-            if(o.tentative&&nickKey(p->name)==nick&&!nick.empty()){
-                auto card=read("/players/"+url(p->tag));
-                if(fold(card["tag"].text())==fold(p->tag)&&nickKey(card["name"].text())==nick&&
-                    card["clan"]["tag"].text().empty()&&card["clan"]["name"].text().empty())
-                    return report(*p,true,"Без клана · совпадение по прошлой встрече");
-            }
+        if(o.tentative&&nickKey(p->name)==nick&&!nick.empty()){
+            auto card=read("/players/"+url(p->tag));
+            if(fold(card["tag"].text())==fold(p->tag)&&nickKey(card["name"].text())==nick&&
+                card["clan"]["tag"].text().empty()&&card["clan"]["name"].text().empty())
+                return report(*p,true,"Без клана · совпадение по прошлой встрече");
         }
     }
-    optional<SeenPlayer> local;
+    return {};
+}
+
+optional<LiveResult> LiveSearch::localCandidate(){
     if(catalog&&o.clanTag.empty()&&!nick.empty()&&(!solo||chars(nick).size()>=3)){
         checkTime(deadline);
         local=catalog->hint(q);
@@ -160,52 +199,58 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             string source="Тег из локальной базы · профиль совпал, возможен тёзка";
             if(!q.replay)if(auto cached=catalog->deck(p.tag,o.mode)){
                 checkTime(deadline);
-                return {p,std::move(cached->h),0,0,true,source,cached->age};
+                return LiveResult{p,std::move(cached->h),0,0,true,source,cached->age};
             }
             return report(p,true,source);
         }
         if(o.trace)cout<<"Профиль не подтвердил локальную запись. Продолжаю поиск."<<std::endl;
         local.reset();
     }
-    if(solo){
-        if(!o.tentative)throw NeedLabels("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
-        if(nick.empty()||chars(nick).size()<3)throw NeedLabels("Недостаточно символов для поиска без клана.");
-        // Search two bounded public boards. They do not enumerate all players.
-        map<string,Player> hits;
-        int available=0;
-        auto collect=[&](size_t,const string& body){
-            if(body.empty())return false;
-            auto data=Json::parse(body),rows=data["items"];
-            if(!rows.is(json_type_array))throw Miss("Рейтинг игроков недоступен.");
-            ++available;
-            if(catalog)catalog->observe(rankedPlayers(rows));
-            for(size_t k=0;k<rows.size();++k){
-                auto row=rows.at(k);
-                if(!row["clan"]["tag"].text().empty()||!row["clan"]["name"].text().empty())continue;
-                auto name=clean(row["name"].text());
-                if(nickKey(name)!=nick||row["tag"].text().empty())continue;
-                auto id=tag(row["tag"].text());
-                if(id!=o.me)hits[id]={name,id,"",fold(name)!=fold(q.name)};
-            }
-            return false;
-        };
-        vector<string> boards={"/locations/global/pathoflegend/players?limit=1000",
-                               "/locations/global/rankings/players?limit=1000"};
-        if(batch){
-            PriorityRequest none;
-            batch(boards,deadline,collect,none);
-        }else for(size_t i=0;i<boards.size();++i){checkTime(deadline);collect(i,fetch(boards[i],deadline));}
-        checkTime(deadline);
-        if(!available)throw Miss("Оба рейтинга недоступны. Для своих повторов укажи --me.");
-        if(hits.size()>1)throw Ambiguous("В рейтингах несколько игроков без клана с этим именем.");
-        if(hits.empty())throw NeedLabels("Нет совпадения без клана в доступных данных. Для своих повторов укажи --me '#СВОЙТЕГ'.");
-        auto p=hits.begin()->second;
-        auto profile=read("/players/"+url(p.tag));
-        if(fold(profile["tag"].text())!=fold(p.tag)||nickKey(profile["name"].text())!=nick||
-           !profile["clan"]["tag"].text().empty()||!profile["clan"]["name"].text().empty())
-            throw Miss("Профиль не подтвердил ник и отсутствие клана.");
-        return report(p,true,"Без клана · совпадение в рейтинге");
-    }
+    return {};
+}
+
+LiveResult LiveSearch::rankings(){
+    if(!o.tentative)throw NeedLabels("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
+    if(nick.empty()||chars(nick).size()<3)throw NeedLabels("Недостаточно символов для поиска без клана.");
+    // Search two bounded public boards. They do not enumerate all players.
+    map<string,Player> hits;
+    int available=0;
+    auto collect=[&](size_t,const string& body){
+        if(body.empty())return false;
+        auto data=Json::parse(body),rows=data["items"];
+        if(!rows.is(json_type_array))throw Miss("Рейтинг игроков недоступен.");
+        ++available;
+        if(catalog)catalog->observe(rankedPlayers(rows));
+        for(size_t k=0;k<rows.size();++k){
+            auto row=rows.at(k);
+            if(!row["clan"]["tag"].text().empty()||!row["clan"]["name"].text().empty())continue;
+            auto name=clean(row["name"].text());
+            if(nickKey(name)!=nick||row["tag"].text().empty())continue;
+            auto id=tag(row["tag"].text());
+            if(id!=o.me)hits[id]={name,id,"",fold(name)!=fold(q.name)};
+        }
+        return false;
+    };
+    vector<string> boards={"/locations/global/pathoflegend/players?limit=1000",
+                           "/locations/global/rankings/players?limit=1000"};
+    if(batch){
+        PriorityRequest none;
+        batch(boards,deadline,collect,none);
+    }else for(size_t i=0;i<boards.size();++i){checkTime(deadline);collect(i,fetch(boards[i],deadline));}
+    checkTime(deadline);
+    if(!available)throw Miss("Оба рейтинга недоступны. Для своих повторов укажи --me.");
+    if(hits.size()>1)throw Ambiguous("В рейтингах несколько игроков без клана с этим именем.");
+    if(hits.empty())throw NeedLabels("Нет совпадения без клана в доступных данных. Для своих повторов укажи --me '#СВОЙТЕГ'.");
+    auto p=hits.begin()->second;
+    auto profile=read("/players/"+url(p.tag));
+    if(fold(profile["tag"].text())!=fold(p.tag)||nickKey(profile["name"].text())!=nick||
+       !profile["clan"]["tag"].text().empty()||!profile["clan"]["name"].text().empty())
+        throw Miss("Профиль не подтвердил ник и отсутствие клана.");
+    return report(p,true,"Без клана · совпадение в рейтинге");
+}
+
+void LiveSearch::discoverClans(){
+    set<string> known;
     const auto visibleClan=visual(q.clan);
     const bool allowDecoration=!q.manual&&!nick.empty()&&chars(visibleClan).size()>=3;
     auto append=[&](const Json& j){
@@ -272,6 +317,9 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
     if(more&&!o.tentative)throw Miss("Выдача кланов неполная. Точного ответа за это время нет.");
     if(!o.tentative&&list.size()>rosterWidth&&double(list.size()-rosterWidth)*rosterSpacing>=deadline-now())
         throw Miss("Все "+to_string(list.size())+" составов не укладываются в лимит. Приблизительный режим — --tentative.");
+}
+
+LiveResult LiveSearch::probeRosters(){
     vector<Player> players;
     int checked=0;
     set<string> ids;
@@ -407,5 +455,11 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
     auto h=fastHistory?std::move(*fastHistory):history(read("/players/"+url(match->tag)+"/battlelog"),match->tag);
     checkTime(deadline);
     return {*match,std::move(h),checked,int(list.size()),incomplete};
+}
+}
+LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& ranks,
+                      double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,
+                      LiveRetry* retry,PlayerCatalog* catalog){
+    return LiveSearch(o,initial,ranks,deadline,fetch,batch,preview,retry,catalog).run();
 }
 }
