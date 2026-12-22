@@ -41,3 +41,8 @@ build/badge-bench: tests/badge-bench.cpp build/core.o build/media.o build/badge.
 .PHONY: package
 package: decklens
 	./tests/package.sh
+.PHONY: bench-db
+build/store-bench: tests/store-bench.cpp $(OBJECTS)
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
+bench-db: build/store-bench
+	./build/store-bench
