@@ -35,6 +35,9 @@ expect_failure 'минимум 1 ГиБ' db import "$tmp/players.jsonl" --reserv
 expect_failure 'от 1 до 99999 запросов' db sync --requests 0
 expect_failure '--db требует' demo --db
 expect_failure '--db требует' watch --video tests/frame.png --db
+expect_failure '--countries' db find Nova --countries
+expect_failure '--countries' db sync --countries --me '#MYTAG'
+expect_failure '--countries' db sync --countries --clan-tag '#CLAN'
 expect_failure 'Проверь --mode' db sync --mode invalid
 for bad in '{"name":"Wrong","tag":"#WWW"} junk' \
            '{"name":"Wrong","tag":"#WWW","seenAt":"yesterday"}' \

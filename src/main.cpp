@@ -25,6 +25,7 @@ static void help(){
   ./decklens find 'A i r o n' --live --tentative --no-clan [--me '#MYTAG']
   ./decklens db status [--db-path FILE]
   ./decklens db sync [--me '#MYTAG'] [--clan-tag '#CLAN'] [--requests 25]
+  ./decklens db sync --countries [--requests 25]
   ./decklens db import players.jsonl [--reserve-gib 200]
   ./decklens db find 'Nickname' ['Clan Name' | --no-clan]
   ./decklens find AIRON JAPAN --live --tentative --db [--db-path FILE]
@@ -79,6 +80,7 @@ static Options parse(int argc,char** argv){
         else if(a=="--fast")o.fast=true;
         else if(a=="--live")o.live=true;
         else if(a=="--db"){o.db=true;}
+        else if(a=="--countries")o.countries=true;
         else if(a=="--db-path"){
             o.db=true;o.dbFile=next();
             if(o.dbFile.empty())throw Error("Укажи путь к базе.");
@@ -116,6 +118,8 @@ static Options parse(int argc,char** argv){
     }
     if(o.cmd=="help"||o.cmd=="--help"||o.cmd=="-h"){o.cmd="help";return o;}
     if(!validMode(o.mode))throw Error("Проверь --mode. Доступны auto, classic, pvp и pathoflegend.");
+    if(o.countries&&(o.cmd!="db"||o.args.empty()||o.args[0]!="sync"||!o.me.empty()||!o.clanTag.empty()))
+        throw Error("--countries используется в db sync без --me и --clan-tag.");
     if(requestsSpecified&&(o.cmd!="db"||o.args.empty()||o.args[0]!="sync"))
         throw Error("--requests доступен только в db sync.");
     if(o.cmd=="db"){

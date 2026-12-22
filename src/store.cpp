@@ -184,6 +184,41 @@ void PlayerStore::refreshed(Refresh kind,const string& id,int64_t stamp){
         update.bind(1,stamp);update.bind(2,tag(id));update.run();
     });
 }
+bool PlayerStore::countriesStale(int64_t before)const{
+    auto s=db->handle();
+    if(!number(s,"SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='country_boards')"))
+        return true;
+    return number(s,"SELECT coalesce(max(listed),0) FROM country_boards")<before;
+}
+void PlayerStore::listCountries(const set<int64_t>& countries,int64_t stamp){
+    if(countries.empty()||countries.size()>500||*countries.begin()<=0||*countries.rbegin()>INT32_MAX||stamp<=0)
+        throw Error("Неверный список стран.");
+    db->transaction([&]{
+        auto s=db->handle();
+        execute(s,R"(CREATE TABLE IF NOT EXISTS country_boards(
+            id INTEGER PRIMARY KEY, listed INTEGER NOT NULL, refreshed INTEGER NOT NULL DEFAULT 0
+        ))");
+        Statement add(s,R"(INSERT INTO country_boards(id,listed) VALUES(?,?)
+            ON CONFLICT(id) DO UPDATE SET listed=excluded.listed)");
+        for(auto id:countries){
+            add.bind(1,id);add.bind(2,stamp);add.run();
+        }
+        Statement remove(s,"DELETE FROM country_boards WHERE listed<?");
+        remove.bind(1,stamp);remove.run();
+    });
+}
+optional<int64_t> PlayerStore::dueCountry(int64_t before)const{
+    Statement query(db->handle(),"SELECT id FROM country_boards WHERE refreshed<? ORDER BY refreshed,id LIMIT 1");
+    query.bind(1,before);
+    if(!query.next())return {};
+    return query.number(0);
+}
+void PlayerStore::refreshedCountry(int64_t country,int64_t stamp){
+    db->transaction([&]{
+        Statement update(db->handle(),"UPDATE country_boards SET refreshed=? WHERE id=?");
+        update.bind(1,stamp);update.bind(2,country);update.run();
+    });
+}
 void PlayerStore::write(std::span<const SeenPlayer> rows){
     if(rows.empty())return;
     if(rows.size()>batchSize)throw Error("Слишком большая транзакция игроков.");

@@ -46,6 +46,10 @@ public:
     bool empty()const;
     optional<string> due(Refresh,int64_t before)const;
     void refreshed(Refresh,const string& id,int64_t stamp);
+    bool countriesStale(int64_t before)const;
+    void listCountries(const set<int64_t>&,int64_t stamp);
+    optional<int64_t> dueCountry(int64_t before)const;
+    void refreshedCountry(int64_t country,int64_t stamp);
     vector<SeenPlayer> find(const string& name,const optional<string>& clan={},int limit=20)const;
     // Never use a local hit as proof of the opponent's identity.
     optional<SeenPlayer> hint(const Query&)const;

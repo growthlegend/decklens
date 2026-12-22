@@ -222,9 +222,53 @@ static void syncTests(){
     check(syncPlayers(empty,o,disappeared,pace).skipped==1,"deleted clan or player does not starve the queue");
 }
 
+static void countryTests(){
+    TempStore tmp;
+    Options o;o.countries=true;o.requests=1;
+    vector<string> calls;
+    int waits=0;
+    auto pace=[&]{++waits;};
+    auto fetch=[&](const string& path)->string{
+        calls.push_back(path);
+        if(path=="/locations?limit=500")return R"({"items":[{"id":7,"isCountry":false},
+            {"id":22,"isCountry":true},{"id":11,"isCountry":true},{"id":33,"isCountry":true},
+            {"id":22,"isCountry":true}]})";
+        if(path=="/locations/11/pathoflegend/players?limit=1000")return R"({"items":[
+            {"name":"夜星","tag":"#XYZ","clan":{"name":"白虎","tag":"#ST1"}},
+            {"name":"Alpha","tag":"#123"}]})";
+        if(path=="/locations/22/pathoflegend/players?limit=1000")throw NotFound("missing");
+        if(path=="/locations/33/pathoflegend/players?limit=1000")return R"({"items":[
+            {"name":"Updated","tag":"#123"},{"name":"Nick","tag":"#000"}]})";
+        throw Error("Unexpected country sync request "+path);
+    };
+    {
+        PlayerStore store(tmp.config());
+        auto r=syncPlayers(store,o,fetch,pace);
+        check(r.requests==1&&!r.observations&&store.empty(),"first request records a country directory");
+    }
+    PlayerStore store(tmp.config());
+    auto first=syncPlayers(store,o,fetch,pace);
+    check(first.requests==1&&first.observations==2&&store.find("夜星").size()==1,
+          "resume with country boards after reopening with a one-request limit");
+    auto limited=[](const string&)->string{throw Error("HTTP 429");};
+    raises<Error>([&]{syncPlayers(store,o,limited,pace);},"country rate limit leaves next board pending");
+    o.requests=10;
+    auto rest=syncPlayers(store,o,fetch,pace);
+    check(rest.requests==2&&rest.skipped==1&&rest.observations==2&&waits==1,
+          "ignore regions, skip retired board, respect pacing and deduplicate countries");
+    check(store.stats().players==3&&store.find("Updated").size()==1,"deduplicate players from multiple boards");
+    check(!syncPlayers(store,o,fetch,pace).requests,"fresh countries do not spend new requests");
+    TempStore another;
+    PlayerStore empty(another.config());
+    auto bad=[](const string&)->string{return R"({"items":[{"isCountry":true,"id":"../x"}]})";};
+    raises<Error>([&]{syncPlayers(empty,o,bad,pace);},"reject invalid country directory");
+    another.space=defaultReserve;
+    raises<LowSpace>([&]{syncPlayers(empty,o,fetch,pace);},"no country sync under disk pressure");
+    check(calls.size()==4,"no network for cached or out-of-space reads");
+}
 int main(){
     try{
-        storeTests();liveDatabase();syncTests();cachedStats();
+        storeTests();liveDatabase();syncTests();cachedStats();countryTests();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

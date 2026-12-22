@@ -24,6 +24,42 @@ SyncReport syncPlayers(PlayerStore& store,const Options& options,const SyncFetch
             rows=rows.subspan(n);
         }
     };
+    auto progress=[&]{
+        if(report.requests%25==0)
+            cout<<"Запросов — "<<report.requests<<" · обработано строк — "<<report.observations<<std::endl;
+    };
+    if(options.countries){
+        constexpr int day=24*3600;
+        if(canRequest()&&store.countriesStale(std::time(nullptr)-7*day)){
+            auto data=request("/locations?limit=500"),rows=data["items"];
+            if(!rows.is(json_type_array)||rows.size()>500||!data["paging"]["cursors"]["after"].text().empty())
+                throw Error("API вернул неполный список стран.");
+            set<int64_t> countries;
+            for(size_t i=0;i<rows.size();++i){
+                auto row=rows.at(i);
+                if(row["isCountry"].is(json_type_boolean)&&row["isCountry"].yes())
+                    countries.insert(row["id"].number());
+            }
+            store.listCountries(countries,std::time(nullptr));
+        }
+        while(canRequest()){
+            auto id=store.dueCountry(std::time(nullptr)-day);
+            if(!id)break;
+            try{
+                auto rows=request("/locations/"+to_string(*id)+"/pathoflegend/players?limit=1000")["items"];
+                if(!rows.is(json_type_array)||rows.size()>1000)throw Error("Неверный ответ рейтинга страны.");
+                auto players=rankedPlayers(rows);
+                if(rows.size()&&players.empty())throw Error("Рейтинг не содержит корректных тегов.");
+                record(players);
+            }catch(const NotFound&){++report.skipped;}
+             catch(const BadQuery&){++report.skipped;}
+            // Mark only after the final batch is committed. A rate limit,
+            // timeout, disk error or interrupt leaves this board pending.
+            store.refreshedCountry(*id,std::time(nullptr));
+            progress();
+        }
+        return report;
+    }
     auto refresh=[&](Refresh kind,const string& id){
         try{
             if(kind==Refresh::Clan){
@@ -51,8 +87,7 @@ SyncReport syncPlayers(PlayerStore& store,const Options& options,const SyncFetch
         // Only advance after every chunk is durable. A stopped import can be
         // repeated because tag upserts are idempotent.
         store.refreshed(kind,id,std::time(nullptr));
-        if(report.requests%25==0)
-            cout<<"Запросов — "<<report.requests<<" · обработано строк — "<<report.observations<<std::endl;
+        progress();
     };
     if(canRequest()&&!options.me.empty())refresh(Refresh::Player,tag(options.me));
     if(canRequest()&&!options.clanTag.empty())refresh(Refresh::Clan,tag(options.clanTag));

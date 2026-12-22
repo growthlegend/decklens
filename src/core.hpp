@@ -108,7 +108,7 @@ using Layout = std::array<Box,3>;
 inline constexpr int reserveGiB=200;
 struct Options {
     string dbFile;
-    bool db=false;
+    bool db=false,countries=false;
     int reserve=reserveGiB,requests=25;
     string nickLang,clanLang;
     string cmd,ip="auto",me,clanTag,mode="auto",lang="auto",video,dump;
