@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two short H.264 broadcasts on loopback. No game API, settings or iPhone.
+# Four short H.264 broadcasts on loopback. No game API, settings or iPhone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -16,12 +16,14 @@ cleanup() {
 trap cleanup EXIT
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
 ./build/ocr --replay-ppm > "$tmp/replay.ppm"
+./build/ocr --cjk-ppm > "$tmp/cjk.ppm"
+./build/ocr --cjk-replay-ppm > "$tmp/cjk-replay.ppm"
 port=$((20000 + RANDOM))
 listening() {
     grep -Eq "0100007F:$(printf '%04X' "$port") [^ ]+ 0A " /proc/net/tcp
 }
 if listening; then echo 'Test port is in use' >&2; exit 1; fi
-./decklens watch --rtmp 127.0.0.1 --port "$port" --preview --lang eng --debug-ocr > "$tmp/viewer.log" 2>&1 &
+./decklens watch --rtmp 127.0.0.1 --port "$port" --preview --debug-ocr > "$tmp/viewer.log" 2>&1 &
 viewer=$!
 await_listener() {
     # Connecting to probe the port would consume the one permitted RTMP session.
@@ -41,9 +43,14 @@ publish() {
 }
 publish tests/frame.png
 publish "$tmp/replay.ppm"
+publish "$tmp/cjk.ppm"
+publish "$tmp/cjk-replay.ppm"
 await_listener
 grep -Fq 'OCR · бой · «Nova» / «North Star»' "$tmp/viewer.log"
 grep -Fq 'OCR · повтор · «Nova» / «North Star»' "$tmp/viewer.log"
 test "$(grep -Fc 'Распознано «Nova» / «North Star»  2:59' "$tmp/viewer.log")" -eq 2
+grep -Fq 'OCR · бой · «星夜飛龍» / «白虎龙»' "$tmp/viewer.log"
+grep -Fq 'OCR · повтор · «星夜飛龍» / «白虎龙»' "$tmp/viewer.log"
+test "$(grep -Fc 'Распознано «星夜飛龍» / «白虎龙»  2:59' "$tmp/viewer.log")" -eq 2
 test ! -e "$XDG_DATA_HOME/decklens"
-echo 'RTMP live HUD, reconnect and replay HUD passed.'
+echo 'RTMP live and replay HUDs in Latin and Chinese with three reconnects passed.'

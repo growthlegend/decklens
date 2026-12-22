@@ -94,7 +94,7 @@ Recognizer::~Recognizer()=default;
 set<string> Recognizer::available(){return loaded.at(groups.front())->available();}
 string Recognizer::description()const{
     string suffix=precise?" + best("+preciseGroup+")":"";
-    if(specialist)suffix+=" + nick/ctc";
+    if(specialist)suffix+=clanLabel?" + clan/ctc":" + nick/ctc";
     if(groups.size()==1)return groups.front()+suffix;
     size_t count=0;
     for(auto& g:groups)count+=split(g).size();
@@ -181,14 +181,13 @@ void Recognizer::enableNicknameModel(const fs::path& dir){
     try{precise=std::make_unique<Model>(preciseGroup,false,dir.string());}
     catch(const Error& e){cerr<<e.what()<<" Продолжаю с основной моделью.\n";}
 }
-void Recognizer::enableNicknameNet(const fs::path& file){
-    std::error_code ec;
-    if(!automatic||digits||!fs::is_regular_file(file,ec))return;
-    try{specialist=std::make_unique<NicknameNet>(file,file.parent_path()/"cjk.bin");}
-    catch(const Error& e){cerr<<e.what()<<" Продолжаю с Tesseract.\n";}
+void Recognizer::setLabelNet(std::shared_ptr<const NicknameNet> net,bool clan){
+    clanLabel=clan;
+    if(automatic&&!digits)specialist=std::move(net);
 }
-Hit Recognizer::readName(const Crop& crop,int pass,bool quick){
-    if(!specialist||crop.v.empty())return readTessName(crop,pass,quick);
+Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
+    auto fallback=[&]{return clanLabel?read(crop,pass,quick):readTessName(crop,pass,quick);};
+    if(!specialist||crop.v.empty())return fallback();
     auto learned=specialist->read(crop);
     if(learned.source=="nick/han"||learned.source=="nick/kor"){
         // A character outside our small alphabet needs a full script model.
@@ -202,11 +201,12 @@ Hit Recognizer::readName(const Crop& crop,int pass,bool quick){
             }
         }
     }
-    if(learned.first.empty())return readTessName(crop,pass,quick);
+    if(learned.first.empty()||chars(learned.first).size()>16)return fallback();
+    if(clanLabel)learned.source=learned.source=="nick/cjk"?"clan/cjk":"clan/ctc";
     // A filled CJK run already cleared both the similarity and class-margin
     // gates. Its weakest glyph score is not a Tesseract line confidence.
-    if(learned.source=="nick/cjk"||learned.second>=96)return learned;
-    auto standard=readTessName(crop,pass,quick);
+    if(learned.source.ends_with("/cjk")||learned.second>=96)return learned;
+    auto standard=fallback();
     if(nickKey(standard.first)==nickKey(learned.first)){
         learned.second=max(standard.second,learned.second);
         return learned;

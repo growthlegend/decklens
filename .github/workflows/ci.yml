@@ -33,7 +33,7 @@ jobs:
         run: python3 -B tests/test_nicknames.py
       - name: Run offline tests
         run: make -j2 test build/api
-      - name: Test two RTMP broadcasts and reconnect on loopback
+      - name: Test RTMP in Latin and Chinese with three loopback reconnects
         run: make test-rtmp
       - name: Package and smoke-test the Arch build
         run: make package

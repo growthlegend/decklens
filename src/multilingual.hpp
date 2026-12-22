@@ -21,7 +21,8 @@ class Recognizer {
     Hit run(const string&,const Crop&);
     Hit readTessName(const Crop&,int,bool);
     std::unique_ptr<Model> precise;
-    std::unique_ptr<NicknameNet> specialist;
+    std::shared_ptr<const NicknameNet> specialist;
+    bool clanLabel=false;
     string preciseGroup;
 public:
     explicit Recognizer(bool timer);
@@ -31,7 +32,7 @@ public:
     Hit read(const Crop&,int pass,bool quick=false);
     string description()const;
     void enableNicknameModel(const fs::path& directory);
-    void enableNicknameNet(const fs::path& file);
-    Hit readName(const Crop&,int pass,bool quick);
+    void setLabelNet(std::shared_ptr<const NicknameNet>,bool clan);
+    Hit readLabel(const Crop&,int pass,bool quick);
 };
 }

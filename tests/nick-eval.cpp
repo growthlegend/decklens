@@ -34,7 +34,7 @@ int main(int argc,char** argv){
             Recognizer timer(true);
             baseline=std::make_unique<Recognizer>(timer.available(),"auto");
             if(model=="combined"){
-                baseline->enableNicknameNet(argc==5?argv[4]:"assets/nick.bin");
+                baseline->setLabelNet(NicknameNet::loadOptional(argc==5?argv[4]:"assets/nick.bin"),false);
                 if(baseline->description().find("nick/ctc")==string::npos)throw Error("Missing nickname model");
             }
         }else net=std::make_unique<NicknameNet>(model);
@@ -42,7 +42,7 @@ int main(int argc,char** argv){
         while(std::getline(labels,group,'\t')&&std::getline(labels,font,'\t')&&std::getline(labels,name)){
             auto crop=sample(dir/split/(to_string(row++)+".pgm"));
             auto start=now();
-            auto hit=baseline?baseline->readName(crop,0,false):net->read(crop);
+            auto hit=baseline?baseline->readLabel(crop,0,false):net->read(crop);
             auto micros=std::lround((now()-start)*1e6);
             cout<<group<<'\t'<<name<<'\t'<<hit.first<<'\t'<<hit.second<<'\t'<<micros
                 <<'\t'<<(nickKey(hit.first)==nickKey(name))<<'\t'<<(hit.first==name)<<'\t'<<hit.source<<'\n';

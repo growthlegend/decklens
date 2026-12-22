@@ -1,4 +1,5 @@
 #include "vision.hpp"
+#include "nickname.hpp"
 #include <string_view>
 #include <numeric>
 #include <sys/stat.h>
@@ -249,15 +250,22 @@ optional<pair<string,string>> recall(const Json& examples,const string& n,const 
 Vision::Vision(const Options& o):folder(o.dump),examples(Json::array()),teaching(o.cmd=="learn"){
     clock=std::make_unique<Recognizer>(true);
     auto installed=clock->available();
-    nick=std::make_unique<Recognizer>(installed,o.nickLang.empty()?o.lang:o.nickLang);
-    clan=std::make_unique<Recognizer>(installed,o.clanLang.empty()?o.lang:o.clanLang);
+    auto nickMode=o.nickLang.empty()?o.lang:o.nickLang;
+    auto clanMode=o.clanLang.empty()?o.lang:o.clanLang;
+    nick=std::make_unique<Recognizer>(installed,nickMode);
+    clan=std::make_unique<Recognizer>(installed,clanMode);
     forceSolo=o.noClan;
     allowSolo=forceSolo||o.live||o.preview||o.cmd=="scan";
+    std::shared_ptr<const NicknameNet> net;
     if(!teaching&&o.cmd!="demo"){
         auto root=fs::canonical("/proc/self/exe").parent_path();
         nick->enableNicknameModel(root/"models"/"best");
-        if(!o.noNickModel)nick->enableNicknameNet(root/"assets"/"nick.bin");
+        if(!o.noNickModel&&(nickMode=="auto"||clanMode=="auto"))
+            net=NicknameNet::loadOptional(root/"assets"/"nick.bin");
     }
+    // Both worker threads share immutable weights, never a Tesseract session.
+    nick->setLabelNet(net,false);
+    clan->setLabelNet(net,true);
     language="LSTM · ник "+nick->description()+" · клан "+clan->description();
     if(!folder.empty()&&fs::create_directories(folder))chmod(folder.c_str(),0700);
     auto file=home()/"examples.json";
@@ -316,7 +324,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
             dump(title+".ppm",orig.w,orig.h,orig.rgb,true);
             if(!crop.v.empty())dump(title+"-"+to_string(v)+".pgm",crop.w,crop.h,crop.v,false);
         }
-        return type==0?engine.readName(crop,v,quick):engine.read(crop,v,quick);
+        return type==2?engine.read(crop,v,quick):engine.readLabel(crop,v,quick);
     };
     auto readClock=[&](Box b,Ink ink){
         for(int v:{0,1}){

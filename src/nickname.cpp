@@ -125,6 +125,12 @@ struct NicknameNet::Impl {
     }
 };
 NicknameNet::NicknameNet(const fs::path& path,const fs::path& cjk):impl(std::make_unique<Impl>(path,cjk)){}
+std::shared_ptr<const NicknameNet> NicknameNet::loadOptional(const fs::path& file){
+    std::error_code ec;
+    if(!fs::is_regular_file(file,ec))return {};
+    try{return std::make_shared<const NicknameNet>(file,file.parent_path()/"cjk.bin");}
+    catch(const Error& e){cerr<<e.what()<<" Продолжаю с Tesseract.\n";return {};}
+}
 NicknameNet::~NicknameNet()=default;
 Hit NicknameNet::read(const Crop& crop)const{
     vector<float> x,y;

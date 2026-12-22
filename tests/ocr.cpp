@@ -19,6 +19,27 @@ static Image replayFrame(const Image& src,bool withClan){
     copy({703,91,92,34},690,top+82);
     return dst;
 }
+static Image chineseFrame(const Image& src,bool replay){
+    auto frame=replay?replayFrame(src,true):src;
+    auto line=[&](int sample,Box dest){
+        auto glyphs=still("tests/nicks/samples/"+to_string(sample)+".pgm");
+        int width=std::lround((glyphs.w-28)*dest.h/56.);
+        check(width<=dest.w,"nickname fits fixture");
+        for(int i=0;i<dest.h;++i)for(int j=0;j<dest.w;++j){
+            int x=replay?dest.w-1-j:j;
+            auto p=frame.pixel(dest.x+x,dest.y+i);
+            int k=replay?width-1-j:j;
+            int opacity=j<width?255-*glyphs.pixel(14+k*(glyphs.w-28)/width,14+i*56/dest.h):0;
+            bool red=!replay&&sample==7;
+            p[0]=27+228*opacity/255;
+            p[1]=27+(red?76:228)*opacity/255;
+            p[2]=27+(red?94:228)*opacity/255;
+        }
+    };
+    line(7,replay?Box{540,82,248,27}:Box{52,72,285,27});
+    line(6,replay?Box{548,134,176,24}:Box{52,107,225,24});
+    return frame;
+}
 static Query expectReading(Vision& vision,const Image& img,const string& name,const string& clan,bool replay){
     Tracker tracker;
     optional<Query> q;
@@ -76,10 +97,13 @@ static void pipeline(const Query& q){
 int main(int argc,char** argv){
     try{
         auto img=still("tests/frame.png");
-        if(argc==2&&string(argv[1])=="--replay-ppm"){
-            auto replay=replayFrame(img,true);
-            cout<<"P6\n"<<replay.w<<" "<<replay.h<<"\n255\n";
-            cout.write(reinterpret_cast<const char*>(replay.rgb.data()),replay.rgb.size());
+        if(argc==2){
+            string arg=argv[1];
+            if(arg=="--replay-ppm")img=replayFrame(img,true);
+            else if(arg=="--cjk-ppm"||arg=="--cjk-replay-ppm")img=chineseFrame(img,arg=="--cjk-replay-ppm");
+            else throw Error("Unknown fixture");
+            cout<<"P6\n"<<img.w<<" "<<img.h<<"\n255\n";
+            cout.write(reinterpret_cast<const char*>(img.rgb.data()),img.rgb.size());
             return cout?0:1;
         }
         Options opts;opts.live=true;opts.lang="eng";opts.noExamples=true;

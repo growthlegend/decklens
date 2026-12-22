@@ -46,6 +46,14 @@ grep -F 'nick/ctc / ' "$tmp/auto"
 grep -F 'Распознано «Nova» / «North Star»' "$tmp/auto"
 ./decklens scan tests/spaced.png --debug-ocr > "$tmp/spaced"
 grep -F 'Распознано «panda eyes» / «North Star»' "$tmp/spaced"
+for layout in cjk cjk-replay; do
+    ./build/ocr --"$layout"-ppm > "$tmp/$layout.ppm"
+    ./decklens scan "$tmp/$layout.ppm" --debug-ocr > "$tmp/$layout"
+    grep -F 'Распознано «星夜飛龍» / «白虎龙»  2:59' "$tmp/$layout"
+    grep -Fq 'nick/ctc / clan/ctc' "$tmp/$layout"
+done
+grep -Fq 'OCR · бой' "$tmp/cjk"
+grep -Fq 'OCR · повтор' "$tmp/cjk-replay"
 for opts in '--lang eng' '--no-nick-model'; do
     read -r -a flags <<< "$opts"
     ./decklens scan tests/frame.png "${flags[@]}" --debug-ocr > "$tmp/base"
