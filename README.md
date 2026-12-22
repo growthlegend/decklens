@@ -12,7 +12,7 @@
 cd ~/Downloads
 tar -xzf decklens-cpp-5.5.tar.gz
 cd decklens-cpp-5.5
-sudo pacman -S --needed gcc make pkgconf tesseract tesseract-data-eng tesseract-data-rus ffmpeg curl glib2 json-c libx11 chromium qrencode
+sudo pacman -S --needed gcc make pkgconf tesseract tesseract-data-eng tesseract-data-rus ffmpeg curl glib2 json-c libx11 sqlite chromium qrencode
 make -j3 && make test
 ```
 

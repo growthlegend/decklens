@@ -2,6 +2,7 @@
 #include "live.hpp"
 #include "index.hpp"
 #include "search.hpp"
+#include "store.hpp"
 #include "vision.hpp"
 #include <csignal>
 #include <iomanip>
@@ -22,6 +23,9 @@ static void help(){
   ./decklens find AIRON JAPAN --live [--tentative] [--debug-api]
   ./decklens watch --live --tentative --me '#MYTAG' --pip --rtmp 192.168.31.17
   ./decklens find 'A i r o n' --live --tentative --no-clan [--me '#MYTAG']
+  ./decklens db status [--db-path FILE]
+  ./decklens db import players.jsonl [--reserve-gib 200]
+  ./decklens db find 'Nickname' ['Clan Name' | --no-clan]
   ./decklens scan screenshot.png --debug-ocr [--no-clan]
   ./decklens badges catalog.json badges/
   ./decklens warm JAPAN [AIRON] [--refresh]
@@ -48,7 +52,7 @@ static void help(){
 )";
 }
 static Options parse(int argc,char** argv){
-    bool budgetSpecified=false;
+    bool budgetSpecified=false,reserveSpecified=false;
     Options o;o.cmd=argc<2?"help":argv[1];
     for(int i=2;i<argc;++i){
         string a=argv[i];
@@ -72,6 +76,15 @@ static Options parse(int argc,char** argv){
         else if(a=="--pip-port")o.pipPort=integer();
         else if(a=="--fast")o.fast=true;
         else if(a=="--live")o.live=true;
+        else if(a=="--db"){o.db=true;}
+        else if(a=="--db-path"){
+            o.db=true;o.dbFile=next();
+            if(o.dbFile.empty())throw Error("Укажи путь к базе.");
+        }
+        else if(a=="--reserve-gib"){
+            reserveSpecified=true;o.reserve=integer();
+            if(o.reserve<1)throw Error("Оставь на диске минимум 1 ГиБ.");
+        }
         else if(a=="--no-clan")o.noClan=true;
         else if(a=="--tentative")o.tentative=true;
         else if(a=="--budget-ms"){budgetSpecified=true;o.budget=integer();if(o.budget<100||o.budget>10000)throw Error("Допустимый бюджет от 100 до 10000 мс.");}
@@ -95,6 +108,17 @@ static Options parse(int argc,char** argv){
         else o.args.push_back(a);
     }
     if(o.cmd=="help"||o.cmd=="--help"||o.cmd=="-h"){o.cmd="help";return o;}
+    if(o.cmd=="db"){
+        if(o.live||o.fast||o.refresh||o.rtmp||o.x11||o.airplay||o.pip||o.preview||o.tentative||budgetSpecified||
+           o.args.empty())throw Error("Используй db status, db import или db find без параметров видео.");
+        auto& action=o.args[0];
+        if((action=="status"&&o.args.size()==1&&!o.noClan)||
+           (action=="import"&&o.args.size()==2&&!o.noClan)||
+           (action=="find"&&(o.args.size()==2||(o.args.size()==3&&!o.noClan))))return o;
+        throw Error("Проверь команду db в ./decklens help");
+    }
+    if(reserveSpecified&&!o.db)throw Error("--reserve-gib требует --db или команду db.");
+    if(o.db)throw Error("Используй команду db для доступа к базе игроков.");
     if(o.pipPort<1024||o.pipPort>65535||(o.pip&&o.pipPort==o.port))throw Error("Проверь отдельный порт панели --pip-port.");
     if(o.noClan&&(o.cmd!="watch"&&o.cmd!="scan"&&o.cmd!="find"))throw Error("--no-clan доступен в watch, scan и find.");
     if(o.noClan&&(!o.clanTag.empty()||(!o.live&&!o.preview&&o.cmd!="scan")))throw Error("--no-clan требует --live или проверку OCR без --clan-tag.");
@@ -493,6 +517,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
 }
 static void run(const Options& o){
     if(o.cmd=="help")return help();
+    if(o.cmd=="db")return databaseCommand(o);
     if(o.cmd=="languages")return listLanguages();
     if(o.cmd=="badges"){
         Badges data;

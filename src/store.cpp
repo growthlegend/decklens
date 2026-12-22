@@ -1,0 +1,226 @@
+#include "store.hpp"
+#include <sqlite3.h>
+#include <ctime>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace dl {
+fs::path databasePath(){
+    if(auto dir=std::getenv("XDG_DATA_HOME");dir&&*dir)return fs::path(dir)/"decklens"/"players.sqlite3";
+    if(auto dir=std::getenv("HOME");dir&&*dir)return fs::path(dir)/".local/share/decklens/players.sqlite3";
+    throw Error("Не задан HOME или XDG_DATA_HOME.");
+}
+namespace {
+constexpr int schema=1;
+constexpr int appId=0x444c4e53; // DLNS
+// Bounded batches, rollback journal and conservative headroom on the DB volume.
+// Do not use a WAL that could grow independently of the database size.
+constexpr uint64_t headroom=64ULL<<20;
+constexpr uint64_t maxGrowth=8ULL<<20;
+using Connection=std::unique_ptr<sqlite3,decltype(&sqlite3_close_v2)>;
+using Prepared=std::unique_ptr<sqlite3_stmt,decltype(&sqlite3_finalize)>;
+
+void require(sqlite3* db,int rc){
+    if(rc==SQLITE_OK)return;
+    if(rc==SQLITE_FULL)throw LowSpace("SQLite достигла лимита записи.");
+    throw Error("SQLite — "+string(db?sqlite3_errmsg(db):sqlite3_errstr(rc)));
+}
+void execute(sqlite3* db,const string& sql){
+    require(db,sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr));
+}
+class Statement {
+    sqlite3* db;
+    Prepared stmt{nullptr,sqlite3_finalize};
+public:
+    Statement(sqlite3* db,const string& sql):db(db){
+        sqlite3_stmt* s=nullptr;
+        int code=sqlite3_prepare_v2(db,sql.c_str(),-1,&s,nullptr);
+        stmt.reset(s);
+        require(db,code);
+    }
+    void bind(int i,const string& s){
+        require(db,sqlite3_bind_text(stmt.get(),i,s.data(),int(s.size()),SQLITE_TRANSIENT));
+    }
+    void bind(int i,int64_t n){require(db,sqlite3_bind_int64(stmt.get(),i,n));}
+    bool next(){
+        int rc=sqlite3_step(stmt.get());
+        if(rc==SQLITE_ROW)return true;
+        if(rc!=SQLITE_DONE)require(db,rc);
+        return false;
+    }
+    void run(){
+        if(next())throw Error("SQLite — неожиданный ответ на запись.");
+        require(db,sqlite3_reset(stmt.get()));
+    }
+    string text(int i)const{
+        auto value=sqlite3_column_text(stmt.get(),i);
+        return value?reinterpret_cast<const char*>(value):"";
+    }
+    int64_t number(int i)const{return sqlite3_column_int64(stmt.get(),i);}
+};
+int64_t number(sqlite3* db,const string& query){
+    Statement stmt(db,query);
+    if(!stmt.next())throw Error("SQLite — нет значения.");
+    return stmt.number(0);
+}
+string appearance(const string& s){
+    auto v=visual(s);
+    return v.empty()?nickKey(s):v;
+}
+}
+
+struct PlayerStore::Impl {
+    StoreConfig config;
+    Connection conn{nullptr,sqlite3_close_v2};
+    sqlite3* handle()const{return conn.get();}
+    uint64_t available()const{
+        auto dir=config.file.parent_path();
+        while(!fs::exists(dir)){
+            if(dir==dir.parent_path())throw Error("Нет раздела для базы.");
+            dir=dir.parent_path();
+        }
+        auto n=config.available?config.available(dir):fs::space(dir).available;
+        if(n==uint64_t(-1))throw Error("Не удалось определить свободное место для базы.");
+        return n;
+    }
+    void checkSpace()const{
+        auto bytes=available();
+        if(bytes<config.reserve||bytes-config.reserve<headroom)
+            throw LowSpace("Запись в базу приостановлена. Резерв свободного места — "+
+                           to_string(config.reserve/gibibyte)+" ГиБ плюс 64 МиБ для транзакции.");
+    }
+    template<class F> void transaction(F action){
+        auto db=handle();
+        execute(db,"BEGIN IMMEDIATE");
+        try{
+            checkSpace();
+            auto pages=number(db,"PRAGMA page_count"),size=number(db,"PRAGMA page_size");
+            execute(db,"PRAGMA max_page_count="+to_string(pages+maxGrowth/size));
+            action();
+            // The journal is still present. Recheck before making changes durable.
+            if(available()<config.reserve+maxGrowth)throw LowSpace("Место на диске закончилось во время записи.");
+            execute(db,"COMMIT");
+        }catch(...){
+            sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);
+            throw;
+        }
+    }
+    explicit Impl(StoreConfig cfg):config(std::move(cfg)){
+        auto& file=config.file;
+        if(file.empty())file=databasePath();
+        file=fs::absolute(file);
+        struct stat st{};
+        if(lstat(file.c_str(),&st)!=0){
+            if(errno!=ENOENT)throw Error("Не удалось проверить файл базы "+file.string());
+            checkSpace();
+            auto dir=file.parent_path();
+            if(fs::create_directories(dir)&&chmod(dir.c_str(),0700)!=0)
+                throw Error("Не удалось защитить каталог базы.");
+            int fd=open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+            if(fd>=0)close(fd);
+            else if(errno!=EEXIST)throw Error("Не удалось создать базу "+file.string());
+        }
+        if(lstat(file.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&077))
+            throw Error("База должна быть личным файлом с правами 600 — "+file.string());
+        sqlite3* db=nullptr;
+        int rc=sqlite3_open_v2(file.c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_NOFOLLOW,nullptr);
+        conn.reset(db);
+        require(db,rc);
+        require(db,sqlite3_busy_timeout(db,100));
+        execute(db,"PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-8192;");
+        if(number(db,"PRAGMA application_id")==0&&number(db,"PRAGMA user_version")==0&&
+           number(db,"SELECT count(*) FROM sqlite_schema")==0){
+            transaction([&]{
+                execute(db,R"(
+                    CREATE TABLE IF NOT EXISTS players(
+                        tag TEXT PRIMARY KEY NOT NULL,
+                        name TEXT NOT NULL, appearance TEXT NOT NULL,
+                        clan TEXT NOT NULL, clan_key TEXT NOT NULL, clan_tag TEXT NOT NULL,
+                        seen INTEGER NOT NULL, source INTEGER NOT NULL,
+                        last_log INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE INDEX IF NOT EXISTS by_name ON players(appearance,clan_key,seen DESC);
+                    CREATE INDEX IF NOT EXISTS next_log ON players(last_log);
+                    CREATE TABLE IF NOT EXISTS clans(
+                        tag TEXT PRIMARY KEY NOT NULL,
+                        name TEXT NOT NULL, seen INTEGER NOT NULL,
+                        last_roster INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE INDEX IF NOT EXISTS next_roster ON clans(last_roster);
+                )");
+                execute(db,"PRAGMA application_id="+to_string(appId)+"; PRAGMA user_version="+to_string(schema));
+            });
+        }
+        if(number(db,"PRAGMA application_id")!=appId||number(db,"PRAGMA user_version")!=schema)
+            throw Error("Формат файла не поддерживается. Нужна база DeckLens.");
+        execute(db,"PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;");
+    }
+};
+
+PlayerStore::PlayerStore(StoreConfig config):db(std::make_unique<Impl>(std::move(config))){}
+PlayerStore::~PlayerStore()=default;
+void PlayerStore::checkSpace()const{db->checkSpace();}
+StoreStats PlayerStore::stats()const{
+    auto s=db->handle();
+    return {number(s,"SELECT count(*) FROM players"),number(s,"SELECT count(*) FROM clans"),
+            fs::file_size(db->config.file),db->available(),db->config.reserve};
+}
+void PlayerStore::write(std::span<const SeenPlayer> rows){
+    if(rows.empty())return;
+    if(rows.size()>batchSize)throw Error("Слишком большая транзакция игроков.");
+    auto s=db->handle();
+    db->transaction([&]{
+        Statement player(s,R"(
+            INSERT INTO players(tag,name,appearance,clan,clan_key,clan_tag,seen,source)
+            VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(tag) DO UPDATE SET
+                name=excluded.name,appearance=excluded.appearance,clan=excluded.clan,
+                clan_key=excluded.clan_key,clan_tag=excluded.clan_tag,
+                seen=excluded.seen,source=excluded.source
+            WHERE (excluded.seen,excluded.source)>=(players.seen,players.source)
+        )");
+        Statement group(s,R"(
+            INSERT INTO clans(tag,name,seen) VALUES(?,?,?)
+            ON CONFLICT(tag) DO UPDATE SET name=excluded.name,seen=excluded.seen
+            WHERE excluded.seen>=clans.seen
+        )");
+        auto stamp=std::time(nullptr);
+        for(auto& row:rows){
+            auto name=clean(row.name),clan=clean(row.clan);
+            auto clanId=row.clanTag.empty()?string{}:tag(row.clanTag);
+            auto seen=row.seen?row.seen:stamp;
+            if(name.empty()||name.size()>400||clan.size()>400||(!clanId.empty()&&clan.empty())||
+               seen<1||seen>stamp+300)throw Error("Недопустимая запись игрока.");
+            player.bind(1,tag(row.tag));player.bind(2,name);player.bind(3,appearance(name));
+            player.bind(4,clan);player.bind(5,clanKey(clan));player.bind(6,clanId);
+            player.bind(7,seen);player.bind(8,int(row.source));player.run();
+            if(!clanId.empty()){
+                group.bind(1,clanId);group.bind(2,clan);group.bind(3,seen);group.run();
+            }
+        }
+    });
+}
+vector<SeenPlayer> PlayerStore::find(const string& name,const optional<string>& clan,int limit)const{
+    if(limit<1||limit>100||clean(name).empty())throw Error("Проверь имя и предел выборки из базы.");
+    string sql="SELECT name,tag,clan,clan_tag,seen,source FROM players WHERE appearance=?1";
+    if(clan)sql+=" AND clan_key=?2";
+    // The global lookup may contain millions of common names. Use index order.
+    sql+=" ORDER BY clan_key,seen DESC LIMIT ?3";
+    Statement query(db->handle(),sql);
+    query.bind(1,appearance(name));
+    if(clan)query.bind(2,clanKey(*clan));
+    query.bind(3,limit);
+    vector<SeenPlayer> result;
+    while(query.next())
+        result.push_back({query.text(0),tag(query.text(1)),query.text(2),query.text(3),
+                          query.number(4),Source(query.number(5))});
+    return result;
+}
+optional<SeenPlayer> PlayerStore::hint(const Query& q)const{
+    if(q.name.empty()||!q.pairs.empty()||!q.alternatives.empty())return {};
+    auto hits=find(q.name,q.clan,2);
+    if(hits.size()!=1||nickKey(hits[0].name)!=nickKey(q.name))return {};
+    return hits.front();
+}
+}

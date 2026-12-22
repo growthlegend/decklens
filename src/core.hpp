@@ -99,7 +99,11 @@ using BatchFetch=std::function<void(const vector<string>&,double,const OnReply&,
 void gameBatch(const string&,const vector<string>&,double,const OnReply&,bool trace,PriorityRequest* urgent=nullptr);
 struct Box {int x=0,y=0,w=0,h=0;};
 using Layout = std::array<Box,3>;
+inline constexpr int reserveGiB=200;
 struct Options {
+    string dbFile;
+    bool db=false;
+    int reserve=reserveGiB;
     string nickLang,clanLang;
     string cmd,ip="auto",me,clanTag,mode="auto",lang="auto",video,dump;
     bool live=false,tentative=false;
