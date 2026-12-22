@@ -104,9 +104,11 @@ LiveResult LiveSearch::run(){
         if(auto p=choose(retry->players,q))return report(*p,false,"",retry->checked);
         throw NeedName("Уточняю ник по уже полученным составам.");
     }
-    if(!o.me.empty()&&o.clanTag.empty()&&(q.replay||solo))
+    if(q.replay&&!o.me.empty()&&o.clanTag.empty())
         if(auto answer=recentEncounter())return std::move(*answer);
     if(auto answer=localCandidate())return std::move(*answer);
+    if(solo&&o.tentative&&!q.replay&&!o.me.empty())
+        if(auto answer=recentEncounter())return std::move(*answer);
     if(solo)return rankings();
     discoverClans();
     return probeRosters();
@@ -188,8 +190,9 @@ optional<LiveResult> LiveSearch::localCandidate(){
         try{
             auto profile=read("/players/"+url(local->tag));
             if(fold(profile["tag"].text())==fold(local->tag)&&!profile["name"].text().empty()){
-                current=readPlayer(profile,Source::Profile);
-                catalog->observe({*current});
+                try{current=readPlayer(profile,Source::Profile);}
+                catch(const Error&){ /* An incomplete profile cannot confirm a hint. */ }
+                if(current)catalog->observe({*current});
             }
         }catch(const NotFound&){ /* The current clan search may still succeed. */ }
         if(current&&nickKey(current->name)==nick&&clanKey(current->clan)==key&&
@@ -380,6 +383,9 @@ LiveResult LiveSearch::probeRosters(){
         if(!match&&retry&&retry->refresh&&checked<int(list.size())&&deadline-now()>.5&&
            (checked==3||checked==8||checked==15||checked==24||checked%16==0)){
             auto fresh=retry->refresh();
+            if(fresh&&!q.manual&&o.clanTag.empty()&&!nick.empty()&&fresh->replay==q.replay&&
+               !fresh->clan.empty()&&!keys.contains(clanKey(fresh->clan))&&nickKey(fresh->name)==nick)
+                throw NeedLabels("На новых кадрах подтверждён другой клан. Прерываю старый поиск.");
             if(fresh&&fresh->pairs.empty()&&fresh->replay==q.replay&&clanKey(fresh->clan)==key&&
                coherent(*fresh)&&(!fresh->name.empty()||fresh->names.size()>=3)){
                 changed=nickKey(fresh->name)!=nick||fresh->names!=q.names;

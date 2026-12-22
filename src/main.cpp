@@ -445,10 +445,13 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 auto& v=*reading;
                 if(v.replay!=replay||v.seconds>previous+20)
                     throw Miss("Смена боя во время поиска.");
-                if(v.clan.empty()||clanKey(v.clan)!=clan)return {};
+                if(v.clan.empty())return {};
                 if(o.debug)printOCR(v);
-                auto updated=tracker.add(v,next->received);
-                if(gate.add(v,next->received)){
+                const bool changed=clanKey(v.clan)!=clan;
+                const bool confirmed=gate.add(v,next->received);
+                if(changed&&!confirmed)return {};
+                auto updated=changed?optional<Query>{}:tracker.add(v,next->received);
+                if(confirmed){
                     Query exact;exact.name=v.name;exact.clan=v.clan;exact.replay=v.replay;
                     if(updated&&nickKey(updated->name)==nickKey(v.name))exact.names=updated->names;
                     return exact;

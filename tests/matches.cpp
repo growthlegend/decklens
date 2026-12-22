@@ -132,6 +132,35 @@ static void correctedFrames(){
     q.clan="Fourth";check(!state.admit(q),"bound distinct network attempts");
     state={};check(state.admit(q),"new battle resets the limit");
 }
+static void correctedRosterSearch(){
+    auto q=nova();q.clan="North Scar";
+    Options opts;opts.live=true;
+    LiveAttempts state;check(state.admit(q),"admit initial reading");
+    int probes=0;
+    auto fetch=[](const string& path,double)->string{
+        if(path.starts_with("/clans?name=North%20Scar"))return R"({"items":[
+            {"name":"North Scar","tag":"#ST1"},{"name":"North Scar","tag":"#ST2"},
+            {"name":"North Scar","tag":"#ST3"},{"name":"North Scar","tag":"#ST4"}]})";
+        if(path.starts_with("/clans?name=North%20Star"))
+            return R"({"items":[{"name":"North Star","tag":"#NEW"}]})";
+        if(path=="/players/%23XYZ/battlelog")return journal({battle("PvP","Ladder")}).dump();
+        throw Error(path);
+    };
+    auto batch=[&](const vector<string>& paths,double,const OnReply& accept,PriorityRequest&){
+        for(size_t i=0;i<paths.size();++i){
+            ++probes;
+            accept(i,paths[i]=="/clans/%23NEW/members"?
+                R"({"items":[{"name":"Nova","tag":"#XYZ"}]})":R"({"items":[]})");
+        }
+    };
+    state.retry.refresh=[](){return nova();};
+    auto deadline=now()+2;
+    auto search=[&]{return lookupLive(opts,q,{},deadline,fetch,batch,{},&state.retry);};
+    raises<NeedLabels>(search,"confirmed corrected clan cancels unfinished roster scan");
+    q=nova();
+    check(probes==3&&state.admit(q)&&search().player.tag=="#XYZ"&&probes==4,
+          "switch to the corrected clan within the original time limit");
+}
 static void discoveryRecovery(){
     auto q=nova();q.clan="NorthStar";
     Options o;o.live=true;
@@ -184,7 +213,7 @@ static void discoveryRecovery(){
 
 int main(){
     try{
-        modes();replayAndLive();clanAlternatives();correctedFrames();discoveryRecovery();
+        modes();replayAndLive();clanAlternatives();correctedFrames();correctedRosterSearch();discoveryRecovery();
         cout<<"Проверки боёв — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

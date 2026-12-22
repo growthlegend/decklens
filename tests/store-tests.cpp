@@ -39,6 +39,11 @@ static void storeTests(){
         check(s.players==3&&s.clans==2&&s.bytes>0&&s.reserve==200*gibibyte,"store metrics");
         check(store.find("Nova").size()==2,"distinct tags share a name");
         check(store.hint(q).value().tag=="#XYZ","ignore spacing and case, require exact clan");
+        q.alternatives={"NorthStar","NORTH STAR"};
+        check(store.hint(q).has_value(),"equivalent clan readings still permit a verified hint");
+        q.alternatives.push_back("North Scar");
+        check(!store.hint(q),"a conflicting clan reading prevents a shortcut");
+        q.alternatives.clear();
         Query solo;solo.name="Pilot";
         check(store.hint(solo).value().tag=="#OWN","clanless player");
         struct stat st{};
@@ -78,7 +83,7 @@ static void liveDatabase(){
     Options o;o.live=true;o.tentative=true;
     vector<string> calls;
     string newName="Nova";
-    bool unavailable=false;
+    bool unavailable=false,malformed=false;
     auto fetch=[&](const string& path,double)->string{
         calls.push_back(path);
         if(path=="/clans?name=North%20Star&limit=400")
@@ -87,6 +92,7 @@ static void liveDatabase(){
             return R"({"items":[{"name":"Nova","tag":"#XYZ"},{"name":"Nick","tag":"#DEF"}]})";
         if(path=="/players/%23XYZ"){
             if(unavailable)throw NotFound("profile unavailable");
+            if(malformed)return R"({"tag":"#XYZ","name":"Nova","clan":{"tag":"#ST1"}})";
             auto profile=battle("PvP","Ladder")["team"].at(0);
             profile.put("name",Json::str(newName));
             return profile.dump();
@@ -116,7 +122,9 @@ static void liveDatabase(){
           "strict mode never substitutes a local hint for a complete search");
     o.tentative=true;calls.clear();unavailable=true;
     check(!lookup().partial&&calls.size()==4,"a missing profile falls back to the current roster");
-    calls.clear();unavailable=false;newName="Different";
+    calls.clear();unavailable=false;malformed=true;
+    check(!lookup().partial&&calls.size()==4,"incomplete optional profile falls back to the current roster");
+    calls.clear();malformed=false;newName="Different";
     check(!lookup().partial&&calls.size()==4,"a stale local entry cannot resolve a name");
     catalog.flush();
     check(!db.hint(q),"a verified profile supersedes the old local name");
@@ -132,6 +140,9 @@ static void liveDatabase(){
     };
     auto hit=lookupLive(o,q,{},now()+2,solo,{},{},nullptr,&catalog);
     check(hit.partial&&hit.player.tag=="#OWN","clanless history shortcut without a leaderboard scan");
+    o.me="#XYZ";
+    check(lookupLive(o,q,{},now()+2,solo,{},{},nullptr,&catalog).player.tag=="#OWN",
+          "ordinary clanless battle checks local tag before requesting own journal");
     tmp.space=defaultReserve;
     catalog.flush();
     check(db.stats().players==3,"low space never breaks the successful lookup");

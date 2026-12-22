@@ -236,7 +236,9 @@ vector<SeenPlayer> PlayerStore::find(const string& name,const optional<string>& 
     return result;
 }
 optional<SeenPlayer> PlayerStore::hint(const Query& q)const{
-    if(q.name.empty()||!q.pairs.empty()||!q.alternatives.empty())return {};
+    if(q.name.empty()||!q.pairs.empty())return {};
+    const auto key=clanKey(q.clan);
+    for(auto& label:q.alternatives)if(clanKey(label)!=key)return {};
     auto hits=find(q.name,q.clan,2);
     if(hits.size()!=1||nickKey(hits[0].name)!=nickKey(q.name))return {};
     return hits.front();

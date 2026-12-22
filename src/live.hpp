@@ -15,6 +15,7 @@ struct LiveRetry {
     string key;
     int checked=0;
     vector<Player> players;
+    // A changed clan may only be supplied after two high-confidence frames.
     std::function<optional<Query>()> refresh{};
 };
 // An empty clan search is evidence about the reading, not a terminal API
