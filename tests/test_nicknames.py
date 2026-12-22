@@ -22,6 +22,20 @@ class DatasetTest(unittest.TestCase):
                 self.assertTrue(any(any(c in "★☆♥×+[]" for c in s) for _, s in rows))
                 self.assertTrue(all(2 <= len(s) <= 16 and s.strip() == s for _, s in rows))
 
+    def test_unknown_glyphs_are_held_out_by_character(self):
+        from nicknames import unknown_rows, ALPHABETS, UNKNOWN_HAN, UNKNOWN_HANGUL
+        known = set("".join(ALPHABETS.values()))
+        seen = set()
+        for split in ("extra", "unknown-dev", "unknown-test"):
+            held_out = set()
+            for group, text, encoded in unknown_rows(split, 600, known, 12):
+                marker = UNKNOWN_HANGUL if group == "korean" else UNKNOWN_HAN
+                self.assertIn(marker, encoded)
+                self.assertEqual(encoded, "".join(c if c in known else marker for c in text))
+                held_out.update(set(text) - known)
+            self.assertTrue(held_out.isdisjoint(seen))
+            seen.update(held_out)
+
     def test_scripts_are_present_in_every_split(self):
         for model, representatives in [("dlname", ["abcxyz", "абвдг", "αβγλδ"]),
                                         ("dlcjk", ["龙风云战", "龍風雲戰", "かさはアク", "빛별하늘"])]:

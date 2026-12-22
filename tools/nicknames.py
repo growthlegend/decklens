@@ -93,3 +93,33 @@ def make_labels(model, train, dev, test, seed):
             seen.add(norm)
             out.append((split, group, s))
     return out
+
+
+# These private-use labels are internal routing decisions, never player text.
+UNKNOWN_HAN, UNKNOWN_HANGUL = "\ue001", "\ue002"
+
+
+def unknown_rows(split, count, alphabet, seed):
+    # No held-out character can be selected in a training example.
+    residues = {"extra": (0, 1, 2), "unknown-dev": (3,), "unknown-test": (4,)}[split]
+    rng = random.Random(seed)
+    used = set()
+    for i in range(count):
+        hangul = i % 3 == 2
+        group = "korean" if hangul else ("hant" if i%2 else "hans")
+        target = UNKNOWN_HANGUL if hangul else UNKNOWN_HAN
+        known = HANGUL if hangul else (HANS if group == "hans" else HANT) + KANA
+        lo, hi = (0xac00, 0xd7a4) if hangul else (0x4e00, 0x9fa6)
+        while True:
+            size = rng.randint(2, 8)
+            row = list(rng.choices(known, k=size))
+            for pos in rng.sample(range(size), rng.choice((1, 1, 2, size))):
+                cp = rng.randrange(lo, hi)
+                while cp%5 not in residues or chr(cp) in alphabet:
+                    cp = rng.randrange(lo, hi)
+                row[pos] = chr(cp)
+            text = "".join(row)
+            if text not in used:
+                break
+        used.add(text)
+        yield group, text, "".join(c if c in alphabet else target for c in text)

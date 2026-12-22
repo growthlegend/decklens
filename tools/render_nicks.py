@@ -7,7 +7,7 @@ import random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps
 
-from nicknames import EAST, key, make_labels
+from nicknames import EAST, key, make_labels, unknown_rows, UNKNOWN_HAN, UNKNOWN_HANGUL
 
 FONTS = Path("build/ocr-fonts")
 HEIGHT, WIDTH, MARGIN = 24, 384, 8
@@ -78,35 +78,44 @@ def render(rng, split, group, text):
     return body, np.asarray(tensor), font.getname()[0]
 
 
+def save_samples(dest, split, rows, table, rng):
+    n = len(rows)
+    training = split in ("train", "extra")
+    if not training:
+        (dest/split).mkdir(exist_ok=True)
+    x = np.zeros((n, HEIGHT, WIDTH), dtype=np.uint8)
+    y = np.zeros((n, 16), dtype=np.int32)
+    widths = np.zeros(n, dtype=np.int32)
+    with (dest/f"{split}.tsv").open("w", encoding="utf-8") as labels:
+        for i, (group, s, encoded) in enumerate(rows):
+            body, pixels, font = render(rng, split, group, s)
+            width = pixels.shape[1]
+            widths[i] = width+2*MARGIN
+            x[i, :, MARGIN:MARGIN+width] = pixels
+            y[i, :len(encoded)] = [table[ch] for ch in encoded]
+            if not training:
+                ImageOps.expand(ImageOps.invert(body), 14, 255).save(dest/split/f"{i}.pgm")
+            labels.write(f"{group}\t{font}\t{s}\n")
+    np.savez(dest/f"{split}.npz", x=x, y=y, widths=widths)
+    print(f"{split}: {n} samples", flush=True)
+
+
 def generate(dest, train, dev, test, seed):
     dest.mkdir(parents=True, exist_ok=True)
     data = make_labels("dlname", train, dev, test, seed) + make_labels("dlcjk", train, dev, test, seed+1)
     if len(set(key(s) for _, _, s in data)) != len(data):
         raise ValueError("Normalized names overlap between the two corpora")
     alphabet = "".join(sorted(set("".join(s for split, _, s in data if split == "train"))))
-    table = {c: i+1 for i, c in enumerate(alphabet)}  # zero is CTC blank
+    table = {c: i+1 for i, c in enumerate(alphabet+UNKNOWN_HAN+UNKNOWN_HANGUL)}  # zero is CTC blank
     rng = random.Random(seed+2)
     (dest/"alphabet.txt").write_text(alphabet, encoding="utf-8")
     print(f"{len(alphabet)} glyphs, {len(data)} names", flush=True)
     for split in ("train", "dev", "test"):
-        rows = [(group, s) for bit, group, s in data if bit == split]
-        if split != "train":
-            (dest/split).mkdir(exist_ok=True)
-        x = np.zeros((len(rows), HEIGHT, WIDTH), dtype=np.uint8)
-        y = np.zeros((len(rows), 16), dtype=np.int32)
-        widths = np.zeros(len(rows), dtype=np.int32)
-        with (dest/f"{split}.tsv").open("w", encoding="utf-8") as labels:
-            for i, (group, s) in enumerate(rows):
-                body, pixels, font = render(rng, split, group, s)
-                width = pixels.shape[1]
-                widths[i] = width+2*MARGIN
-                x[i, :, MARGIN:MARGIN+width] = pixels
-                y[i, :len(s)] = [table[ch] for ch in s]
-                if split != "train":
-                    ImageOps.expand(ImageOps.invert(body), 14, 255).save(dest/split/f"{i}.pgm")
-                labels.write(f"{group}\t{font}\t{s}\n")
-        np.savez(dest/f"{split}.npz", x=x, y=y, widths=widths)
-        print(f"{split}: {len(rows)} samples", flush=True)
+        rows = [(group, s, s) for bit, group, s in data if bit == split]
+        save_samples(dest, split, rows, table, rng)
+    for split, count, other_seed in (("unknown-dev", 300, 77), ("unknown-test", 300, 78), ("extra", 9000, 79)):
+        rows = list(unknown_rows(split, count, set(alphabet), other_seed))
+        save_samples(dest, split, rows, table, random.Random(other_seed))
 
 
 if __name__ == "__main__":
