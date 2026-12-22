@@ -91,7 +91,7 @@ public:
                LiveRetry* retained,PlayerCatalog* db):
         o(opts),ranks(badges),deadline(until),fetch(request),batch(parallel),preview(publish),
         retry(retained),catalog(db),q(initial),nick(nickKey(q.name)),key(clanKey(q.clan)),
-        solo(key.empty()),labels(clanLabels(q)){}
+        solo(key.empty()&&opts.clanTag.empty()),labels(clanLabels(q)){}
     LiveResult run();
 };
 
@@ -255,7 +255,8 @@ void LiveSearch::discoverClans(){
     const bool allowDecoration=!q.manual&&!nick.empty()&&chars(visibleClan).size()>=3;
     auto append=[&](const Json& j){
         auto name=clean(j["name"].text());
-        if(name.empty()||(!keys.contains(clanKey(name))&&!(allowDecoration&&visual(name)==visibleClan)))return;
+        if(name.empty())return;
+        if(o.clanTag.empty()&&!keys.contains(clanKey(name))&&!(allowDecoration&&visual(name)==visibleClan))return;
         auto id=tag(j["tag"].text());
         if(!known.insert(id).second)return;
         auto badge=std::find(ranks.begin(),ranks.end(),j["badgeId"].number());
@@ -276,14 +277,14 @@ void LiveSearch::discoverClans(){
         // A single large page usually saves several round trips. Honor all returned cursors.
         // On HTTP 400 retry the same search once with the older page size.
         set<string> queried;
-        for(auto& label:labels)for(auto& text:spellings(label)){
-            if(!queried.insert(fold(text)).second)continue;
+        auto search=[&](const string& text,int pages){
+            if(!queried.insert(fold(text)).second)return;
             if(o.trace)cout<<"Поиск клана «"<<text<<"»"<<std::endl;
             string base="/clans?name="+url(text)+"&limit=";
             int limit=400;
             string cursor;
             set<string> seen;
-            for(int page=0;page<8;page++){
+            for(int page=0;page<pages;page++){
                 Json data;
                 try{data=read(base+to_string(limit)+(cursor.empty()?"":"&after="+url(cursor)));}
                 catch(const BadQuery&){
@@ -296,9 +297,23 @@ void LiveSearch::discoverClans(){
                 cursor=data["paging"]["cursors"]["after"].text();
                 if(cursor.empty())break;
                 if(!seen.insert(cursor).second)throw Miss("API повторил страницу. Игрок не подтверждён.");
-                if(page==7||(!list.empty()&&deadline-now()<.40)){
+                if(page+1==pages||(!list.empty()&&deadline-now()<.40)){
                     more=true;break;
                 }
+            }
+        };
+        for(auto& label:labels)for(auto& text:spellings(label))search(text,8);
+        // API text search is sensitive to missing spaces. A selective prefix
+        // can retrieve "North Star" for "NorthStar". The full normalized
+        // clan name still has to pass append() before any roster is probed.
+        if(list.empty()&&!q.manual&&!nick.empty()&&labels.size()==1&&deadline-now()>.5){
+            auto compact=chars(letters(q.clan));
+            if(compact.size()>=6&&std::count(q.clan.begin(),q.clan.end(),' ')>=2)
+                search(utf8(compact),2);
+            if(compact.size()>=8&&utf8(compact)==q.clan){
+                auto length=min(size_t(6),compact.size()/2);
+                search(utf8(compact.substr(0,length)),2);
+                if(list.empty()&&deadline-now()>.5)search(utf8(compact.substr(compact.size()-length)),2);
             }
         }
     }
@@ -398,8 +413,10 @@ LiveResult LiveSearch::probeRosters(){
         double reserve=std::clamp(slowest*1.25,.30,.90);
         double cutoff=list.size()>1?deadline-min(reserve,max(0.,deadline-now())*.35):deadline;
         PriorityRequest priority;
+        priority.allowPartial=o.tentative;
         auto consume=[&](size_t i,const string& body){
             checkTime(match&&o.tentative?deadline:cutoff);
+            if(body.empty()&&o.tentative)return false;
             auto doc=Json::parse(body),members=doc["items"];
             if(!members.is(json_type_array)||!doc["paging"]["cursors"]["after"].text().empty())
                 throw Miss("Состав клана неполный. Результат пропущен.");
@@ -408,7 +425,6 @@ LiveResult LiveSearch::probeRosters(){
                 checkIdentity();
                 priority.path="/players/"+url(match->tag)+"/battlelog";
                 priority.deadline=deadline;
-                priority.allowPartial=o.tentative;
                 priority.ready=[&](const string& bytes){
                     checkTime(deadline);
                     checkIdentity();
@@ -436,7 +452,10 @@ LiveResult LiveSearch::probeRosters(){
                 if(now()<next)std::this_thread::sleep_for(std::chrono::duration<double>(next-now()));
                 checkTime(cutoff);
                 if(i+1>=rosterWidth)next=now()+rosterSpacing;
-                if(consume(i,fetch(paths[i],cutoff)))break;
+                string body;
+                try{body=fetch(paths[i],cutoff);}
+                catch(const NotFound&){if(!o.tentative)throw;}
+                if(consume(i,body))break;
             }
         }
     }

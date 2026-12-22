@@ -132,9 +132,59 @@ static void correctedFrames(){
     q.clan="Fourth";check(!state.admit(q),"bound distinct network attempts");
     state={};check(state.admit(q),"new battle resets the limit");
 }
+static void discoveryRecovery(){
+    auto q=nova();q.clan="NorthStar";
+    Options o;o.live=true;
+    vector<string> calls;
+    auto fetch=[&](const string& path,double)->string{
+        calls.push_back(path);
+        if(path=="/clans?name=NorthStar&limit=400")return R"({"items":[]})";
+        if(path=="/clans?name=Nort&limit=400")return R"({"items":[
+            {"name":"North East","tag":"#ST2"},{"name":"North Star","tag":"#ST1"}]})";
+        if(path=="/clans/%23ST1")return R"({"tag":"#ST1","name":"North Star","members":1,
+            "memberList":[{"name":"Nova","tag":"#XYZ"}]})";
+        if(path=="/clans/%23ST1/members")return R"({"items":[{"name":"Nova","tag":"#XYZ"}]})";
+        if(path=="/players/%23XYZ/battlelog")return journal({battle("PvP","Ladder")}).dump();
+        throw Error("Unexpected recovery request "+path);
+    };
+    auto r=lookupLive(o,q,{},now()+2,fetch);
+    check(r.player.tag=="#XYZ"&&calls.size()==4,"missing clan space recovered by a selective prefix");
+    calls.clear();o.clanTag="#ST1";q.clan="Unreadable";
+    r=lookupLive(o,q,{},now()+2,fetch);
+    check(r.player.approximate&&r.player.tag=="#XYZ"&&calls.size()==2,
+          "an explicit clan tag overrides a bad OCR label with an exact name");
+    q.name="Wrong";
+    raises<Miss>([&]{lookupLive(o,q,{},now()+2,fetch);},"a clan tag alone never proves a player");
+    q=nova();o.clanTag.clear();o.tentative=true;
+    auto deleted=[&](const string& path,double until)->string{
+        if(path.starts_with("/clans?"))return R"({"items":[
+            {"name":"North Star","tag":"#ST2"},{"name":"North Star","tag":"#ST1"}]})";
+        if(path=="/clans/%23ST2/members")throw NotFound("deleted clan");
+        return fetch(path,until);
+    };
+    r=lookupLive(o,q,{},now()+2,deleted);
+    check(r.partial&&r.checked==1&&r.total==2,"deleted clans cannot invalidate a tentative hit");
+    auto parallel=[&](const vector<string>& paths,double until,const OnReply& accept,PriorityRequest& job){
+        check(job.allowPartial,"signal best-effort roster fetches from the first request");
+        accept(0,{});
+        accept(1,fetch(paths.at(1),until));
+        job.ready(fetch(job.path,job.deadline));
+    };
+    check(lookupLive(o,q,{},now()+2,deleted,parallel).partial,"unavailable clan in a parallel batch");
+    o.tentative=false;
+    raises<NotFound>([&]{lookupLive(o,q,{},now()+2,deleted);},"strict mode cannot skip a roster");
+    o.tentative=true;
+    auto forbidden=[&](const string& path,double until)->string{
+        if(path.ends_with("/members"))throw Error("HTTP 403");
+        return deleted(path,until);
+    };
+    try{lookupLive(o,q,{},now()+2,forbidden);throw Error("missing auth error");}
+    catch(const Error& e){check(string(e.what())=="HTTP 403","propagate credentials and rate-limit errors");}
+}
+
 int main(){
     try{
-        modes();replayAndLive();clanAlternatives();correctedFrames();
+        modes();replayAndLive();clanAlternatives();correctedFrames();discoveryRecovery();
         cout<<"Проверки боёв — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

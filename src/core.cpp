@@ -333,6 +333,12 @@ void gameBatch(const string& key,const vector<string>& paths,double until,
                 active.erase(h);
                 continue;
             }
+            if(urgent&&urgent->allowPartial&&path.ends_with("/members")&&(status==404||status==410)){
+                if(trace)cout<<"Клан недоступен · HTTP "<<status<<" · проверка неполная"<<std::endl;
+                accept(job.index,{});
+                active.erase(h);
+                continue;
+            }
             if(status==400)throw BadQuery("API отклонил параметры поиска.");
             if(status==404||status==410)throw NotFound("Clash Royale — HTTP "+to_string(status)+".");
             if(status==429)throw Error("Clash Royale — лимит запросов, подожди.");
