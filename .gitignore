@@ -16,3 +16,4 @@
 /models/
 /samples/
 *.jsonl
+/apply-decklens.sh
