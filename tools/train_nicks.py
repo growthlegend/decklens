@@ -85,10 +85,18 @@ def train(args):
         torch.set_float32_matmul_precision("high")
     print(torch.cuda.get_device_name(0) if gpu else "CPU", flush=True)
     alphabet = (args.data/"alphabet.txt").read_text(encoding="utf-8") + UNKNOWN_HAN + UNKNOWN_HANGUL
-    files = [np.load(args.data/f"{part}.npz") for part in ("train", "extra")]
+    parts = ["train", "extra"]
+    if args.extended:
+        alphabet += (args.data/"extension.txt").read_text(encoding="utf-8")
+        parts += ["styles-train", "mixed-train"]
+    files = [np.load(args.data/f"{part}.npz") for part in parts]
     samples = {k:np.concatenate([f[k] for f in files]) for k in ("x", "y", "widths")}
     dev = dict(np.load(args.data/"dev.npz"))
     unknown = dict(np.load(args.data/"unknown-dev.npz"))
+    if args.extended:
+        styles = dict(np.load(args.data/"styles-dev.npz"))
+        mixed = dict(np.load(args.data/"mixed-dev.npz"))
+    print(f"Training on {len(samples['x'])} rows, {len(alphabet)} labels including route markers")
     x = torch.from_numpy(samples["x"]).to(device)
     y = torch.from_numpy(samples["y"]).long().to(device)
     lengths = torch.from_numpy((samples["widths"]+3)//4).long()
@@ -123,6 +131,13 @@ def train(args):
             success, exact = evaluate(net, dev, alphabet, device, verbose=step == args.steps)
             routed, _ = evaluate(net, unknown, alphabet, device, unknown=True)
             score = .8 * success + .2 * routed
+            detail = ""
+            if args.extended:
+                decorated, _ = evaluate(net, styles, alphabet, device)
+                markers, _ = evaluate(net, mixed, alphabet, device)
+                rare, _ = evaluate(net, unknown, alphabet, device)
+                score = .45 * success + .30 * decorated + .15 * markers + .10 * rare
+                detail = f"styles={decorated:.2%} mixed={markers:.2%} rare={rare:.2%} "
             avg = total / ((step-1) % args.report + 1)
             total = 0
             if not math.isfinite(avg):
@@ -132,7 +147,7 @@ def train(args):
                 torch.save(net.state_dict(), args.data/"best.pt")
                 export(net, alphabet, args.data/"nick.bin")
             print(f"{step}/{args.steps} loss={avg:.3f} dev_key={success:.2%} exact={exact:.2%} "
-                  f"routed={routed:.2%} best_score={best:.2%} elapsed={time.monotonic()-start:.1f}s", flush=True)
+                  f"routed={routed:.2%} {detail}best_score={best:.2%} elapsed={time.monotonic()-start:.1f}s", flush=True)
 
 
 if __name__ == "__main__":
@@ -145,4 +160,5 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--lr", type=float, default=.0018)
     parser.add_argument("--resume", type=Path)
+    parser.add_argument("--extended", action="store_true")
     train(parser.parse_args())

@@ -24,3 +24,6 @@ fetch_font "$fonts/russoone/RussoOne-Regular.ttf" bc0abcc660bd8b7ad3000ecb2898a2
 fetch_font "$fonts/lilitaone/LilitaOne-Regular.ttf" f5b641c45c69d772ee4eda687bc9fda411d5cad6b0b45371491da4580cbc8d59
 fetch_font "$fonts/rubik/Rubik[wght].ttf" 1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88
 fetch_font "$fonts/exo2/Exo2[wght].ttf" 205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5
+fetch_font "$fonts/notoemoji/NotoEmoji[wght].ttf" de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551
+fetch_font "$fonts/notosansarabic/NotoSansArabic[wdth,wght].ttf" 63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e
+fetch_font "$fonts/notosansthai/NotoSansThai[wdth,wght].ttf" 5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8

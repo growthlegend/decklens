@@ -36,6 +36,25 @@ class DatasetTest(unittest.TestCase):
             self.assertTrue(held_out.isdisjoint(seen))
             seen.update(held_out)
 
+    def test_extended_names_and_mixed_cjk(self):
+        from styles import style_rows, mixed_rows, STYLES, EMOJI
+        from nicknames import UNKNOWN_HAN, UNKNOWN_HANGUL, ALPHABETS
+        known = set("".join(ALPHABETS.values()))
+        seen = set()
+        for split in ("train", "dev", "test"):
+            rows = style_rows(400, len(seen), seen)
+            self.assertEqual(set(g for g, _, _ in rows), set(STYLES))
+            self.assertTrue(any(set(s) & set(EMOJI) for _, s, _ in rows))
+            for group, text, encoded in rows:
+                self.assertEqual(encoded, text[::-1] if group=="arabic" else text)
+            mixed = mixed_rows(split, 300, known, seen)
+            for _, text, encoded in mixed:
+                self.assertTrue(UNKNOWN_HAN in encoded or UNKNOWN_HANGUL in encoded)
+                self.assertNotEqual(text, encoded)
+                self.assertTrue(any(c.isascii() or c in EMOJI for c in text))
+            self.assertTrue(all(2 <= len(t) <= 16 for _, t, _ in rows+mixed))
+        self.assertEqual(len(seen), 2100)
+
     def test_scripts_are_present_in_every_split(self):
         for model, representatives in [("dlname", ["abcxyz", "абвдг", "αβγλδ"]),
                                         ("dlcjk", ["龙风云战", "龍風雲戰", "かさはアク", "빛별하늘"])]:

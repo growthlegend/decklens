@@ -3,6 +3,9 @@ import argparse
 from functools import lru_cache
 from pathlib import Path
 import random
+from itertools import groupby
+
+from styles import EMOJI
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps
@@ -14,9 +17,9 @@ HEIGHT, WIDTH, MARGIN = 24, 384, 8
 
 
 @lru_cache(maxsize=32)
-def face(name, index=0, weight=0):
+def face(name, index=0, weight=0, shaped=False):
     font = ImageFont.truetype(FONTS / name, 56, index=index,
-                              layout_engine=ImageFont.Layout.BASIC)
+                              layout_engine=ImageFont.Layout.RAQM if shaped else ImageFont.Layout.BASIC)
     if weight:
         axes = font.get_variation_axes()
         font.set_variation_by_axes([weight if a["name"] == b"Weight" else a["default"]
@@ -35,6 +38,16 @@ def supported(font, char):
 
 
 def choose_font(rng, text, group, split):
+    if group in ("arabic", "thai"):
+        name = f"NotoSans{group.title()}[wdth,wght].ttf"
+        font = face(name, 0, rng.choice((400,600,800)), shaped=True)
+        if any(not supported(font, ch) for ch in text):
+            raise ValueError(f"Uncovered script in {text!r}")
+        return font
+    if group.startswith("mixed-") and group != "mixed-cjk":
+        group = group[6:]
+    if group == "kana":
+        group = "japanese"
     index = {"japanese": 0, "korean": 1, "hans": 2, "hant": 3}.get(group, rng.randrange(4))
     bold = face("NotoSansCJK-Bold.ttc", index)
     regular = face("NotoSansCJK-Regular.ttc", index)
@@ -46,7 +59,7 @@ def choose_font(rng, text, group, split):
                    face("NotoSans[wdth,wght].ttf", 0, 800),
                    face("NotoSans[wdth,wght].ttf", 0, 600), bold, regular]
     rng.shuffle(options)
-    if split == "test" and group not in EAST and rng.random() < .28:
+    if split.endswith("test") and group not in EAST and rng.random() < .28:
         options.insert(0, face("Exo2[wght].ttf", 0, 800))  # never used in training
     for font in options:
         if all(supported(font, ch) for ch in text):
@@ -55,13 +68,29 @@ def choose_font(rng, text, group, split):
 
 
 def render(rng, split, group, text):
-    font = choose_font(rng, text, group, split)
+    base = "".join(c for c in text if c not in EMOJI)
+    font = choose_font(rng, base, group, split)
     stroke = rng.choice((0, 0, 0, 1))
-    left, top, right, bottom = font.getbbox(text, stroke_width=stroke)
-    image = Image.new("L", (right - left + 6, bottom - top + 6))
-    ImageDraw.Draw(image).text((3-left, 3-top), text, font=font, fill=255, stroke_width=stroke)
+    if base != text:
+        # Draw emoji from an open monochrome font. Neither training nor
+        # validation reads colour artwork or images from the game.
+        emoji = face("NotoEmoji[wght].ttf", 0, rng.choice((400,600)))
+        image = Image.new("L", (96*(len(text)+1), 128))
+        pen = ImageDraw.Draw(image)
+        x = 8
+        for is_emoji, run in groupby(text, lambda c: c in EMOJI):
+            part = "".join(run)
+            chosen = emoji if is_emoji else font
+            if any(not supported(chosen, c) for c in part):
+                raise ValueError(f"Missing glyph in {part!r}")
+            pen.text((x, 84), part, font=chosen, anchor="ls", fill=255, stroke_width=stroke)
+            x += round(chosen.getlength(part))
+    else:
+        left, top, right, bottom = font.getbbox(text, stroke_width=stroke)
+        image = Image.new("L", (right - left + 6, bottom - top + 6))
+        ImageDraw.Draw(image).text((3-left, 3-top), text, font=font, fill=255, stroke_width=stroke)
     image = image.crop(image.getbbox())
-    h = rng.randint(18 if group in EAST else 14, 33)
+    h = rng.randint(18 if group in EAST or group.startswith("mixed-") or group in ("east-emoji","kana") else 14, 33)
     w = max(1, round(h * image.width / image.height * rng.uniform(.86, 1.12)))
     image = image.resize((w, h), Image.Resampling.LANCZOS)
     if rng.random() < .4:
@@ -80,7 +109,7 @@ def render(rng, split, group, text):
 
 def save_samples(dest, split, rows, table, rng):
     n = len(rows)
-    training = split in ("train", "extra")
+    training = split in ("train", "extra") or split.endswith("-train")
     if not training:
         (dest/split).mkdir(exist_ok=True)
     x = np.zeros((n, HEIGHT, WIDTH), dtype=np.uint8)
