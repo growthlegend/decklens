@@ -17,3 +17,5 @@
 /samples/
 *.jsonl
 /apply-decklens.sh
+/.decklens-git-sha256/
+/.decklens-stage-*/
