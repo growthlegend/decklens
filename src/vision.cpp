@@ -295,16 +295,8 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
     if(!s)return {};
     Image hud=extract(img,*s,{0,0,800,440});
     auto ribbons=bands(hud,{550,76,176,274},Ribbon,30,50,24,112);
-    bool replay=!ribbons.empty();
+    bool replay=false;
     int top=0;
-    if(replay){
-        top=ribbons[0].y;
-        if(ribbons[0].h<38){
-            constexpr double factor=844.*9/(390*16);
-            s->sy/=factor;top=std::lround(top*factor);
-            hud=extract(img,*s,{0,0,800,540});
-        }
-    }
     auto line=[&](Box b,Ink ink,int type,Recognizer& engine,int v){
         int scale=(v!=0||(type==1&&replay))?3:1;
         if(type==1&&replay&&s->width<600&&v==0)scale=4;
@@ -383,7 +375,48 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         reason=a.empty()?"Ник не читается.":"";
         return Reading{a,c,t,replay,nc,cc,nm,solo?"без строки":cm,solo};
     };
-    if(!replay&&boxes){
+    int mid=0;
+    auto findClock=[&](Box right,Ink tone){
+        auto clocks=bands(hud,right,tone,replay?21:14,replay?39:42);
+        int expected=replay?31:25;
+        std::stable_sort(clocks.begin(),clocks.end(),[&](auto a,auto b){
+            return abs(a.h-expected)<abs(b.h-expected);
+        });
+        int tries=0;
+        for(auto row:clocks){
+            auto b=segment(hud,row,right.x,right.x+right.w,tone,true);
+            if(!b||b->w<41||b->w>119)continue;
+            int seconds=readClock(*b,tone);
+            if(seconds>=0){mid=row.center();return seconds;}
+            if(++tries==4)break;
+        }
+        return -1;
+    };
+    // A red patch alone does not identify a replay. Confirm a timer below
+    // the ribbon before switching HUDs, even with manual live calibration.
+    const double originalScale=s->sy;
+    for(auto ribbon:ribbons){
+        replay=true;
+        const double factor=ribbon.h<38?844.*9/(390*16):1.;
+        top=std::lround(ribbon.y*factor);
+        if(factor!=1.){
+            s->sy=originalScale/factor;
+            hud=extract(img,*s,{0,0,800,540});
+        }
+        int seconds=findClock({664,top+73,125,102},Pale);
+        if(seconds>=0){
+            Box name{531,top-47,262,31},group{541,top+4,188,31};
+            if(allowSolo&&(forceSolo||bands(hud,group,Pale,5,31,1,3).empty()))
+                return labels(name,{},Pale,seconds);
+            return labels(name,group,Pale,seconds);
+        }
+        if(factor!=1.){
+            s->sy=originalScale;
+            hud=extract(img,*s,{0,0,800,440});
+        }
+        replay=false;
+    }
+    if(boxes){
         auto [a,c,k]=*boxes;
         reason="Проверь выделенный таймер или запусти reset-layout.";
         int t=readClock(k,Light);
@@ -397,27 +430,9 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         }
         return labels(a,c,selected,t);
     }
-    Box right=replay?Box{664,top+73,125,102}:Box{690,0,109,280};
-    Ink tone=replay?Pale:Light;
-    auto clocks=bands(hud,right,tone,replay?23:14,replay?39:42);
-    int expected=replay?31:25;
-    std::stable_sort(clocks.begin(),clocks.end(),[&](auto a,auto b){return abs(a.h-expected)<abs(b.h-expected);});
-    int seconds=-1,mid=0,tries=0;
-    for(auto row:clocks){
-        auto b=segment(hud,row,right.x,right.x+right.w,tone,true);
-        if(!b||b->w<41||b->w>119)continue;
-        seconds=readClock(*b,tone);
-        if(seconds>=0){mid=row.center();break;}
-        if(++tries==4)break;
-    }
-    reason=replay?"Виден повтор, таймер под лентой не прочитан.":"Ожидаю кадр с таймером.";
+    int seconds=findClock({690,0,109,280},Light);
+    reason=ribbons.empty()?"Ожидаю кадр с таймером.":"Таймер не прочитан ни под лентой, ни в обычном бою.";
     if(seconds<0)return {};
-    if(replay){
-        Box name{531,top-47,262,31},group{541,top+4,188,31};
-        if(allowSolo&&(forceSolo||bands(hud,group,Pale,5,31,1,3).empty()))
-            return labels(name,{},Pale,seconds);
-        return labels(name,group,Pale,seconds);
-    }
     reason="Время видно. Ищу имя и клан слева.";
     Box left{46,0,446,280};
     auto groups=bands(hud,left,Light,10,28);

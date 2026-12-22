@@ -1,5 +1,4 @@
 #include "scenarios.hpp"
-#include "index.hpp"
 using namespace scenarios;
 
 static void modes(){
