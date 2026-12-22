@@ -36,3 +36,6 @@ bench: build/bench
 	./build/bench
 build/badge-bench: tests/badge-bench.cpp build/core.o build/media.o build/badge.o
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
+.PHONY: package
+package: decklens
+	./tests/package.sh

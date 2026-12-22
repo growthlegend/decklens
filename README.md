@@ -337,3 +337,13 @@ RTMP передаёт экран без шифрования и проверки
 - tests/tests.cpp — автономные проверки поиска, истории, согласования и настроек.
 
 This content is not affiliated with, endorsed, sponsored, or specifically approved by Supercell and Supercell is not responsible for it. For more information see [Supercell’s Fan Content Policy](https://supercell.com/en/fan-content-policy/).
+
+## Тесты и выпуск
+
+`make -j3 test` выполняет автономные тесты, в том числе разбор журнала, распознавание обычного боя и повтора, проверку H.264 через `watch --video` и демо. Нужен FFmpeg с libx264. Ключи, iPhone, Chromium и доступ к сети не требуются.
+
+[GitHub Actions](.github/workflows/ci.yml) запускает проверки при push в `main`, при pull request, по тегу версии и вручную. Arch Linux собирает приложение и проверяет запуск распакованного архива. Ubuntu запускает тесты с AddressSanitizer, LeakSanitizer и UndefinedBehaviorSanitizer. Задания тестов получают только чтение содержимого репозитория.
+
+Команда `make package` создаёт в `build/package/` архив для Arch Linux x86_64 и файл SHA-256. Внутри исполняемый файл, панель, эмблемы, контрольные изображения и README. Ключи, базы и дополнительные модели в архив не входят. Для запуска готовой версии на Arch установи зависимости из раздела 1, распакуй архив и выполни `./decklens demo` из каталога `decklens`. Для разработки и обновления моделей используй исходники.
+
+После отправки тега вида `v1.2.3` и успешного прохождения обоих заданий GitHub Actions проверит SHA-256 и создаст GitHub Release с этим же архивом. Права записи нужны только заданию выпуска. Обычный push в `main` сохраняет сборку как артефакт на 14 дней.
