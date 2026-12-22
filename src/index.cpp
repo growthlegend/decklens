@@ -29,19 +29,20 @@ void Snapshot::build(){
         auto& p=players[i];
         if(p.name.empty()||p.clan.empty()||clanKey(p.clan)!=key)
             throw Error("Несовместимая запись в индексе.");
-        byName[fold(p.name)].push_back(i);
+        byName[nickKey(p.name)].push_back(i);
         features.emplace_back(p.name);
         auto v=visual(p.name);
         if(!v.empty())++visualCount[v];
     }
 }
 optional<Player> Snapshot::exact(const string& name)const{
-    auto it=byName.find(fold(name));
+    auto it=byName.find(nickKey(name));
     if(it==byName.end())return {};
     if(it->second.size()!=1)throw Ambiguous("Ник встречается у нескольких игроков. Нужен тег.");
-    auto& p=players[it->second.front()];
+    auto p=players[it->second.front()];
     auto v=visual(p.name);
     if(!v.empty()&&visualCount.at(v)>1)throw Ambiguous("В индексе несколько визуально одинаковых ников. Нужен тег.");
+    p.approximate|=fold(p.name)!=fold(name);
     return p;
 }
 static bool fresh(int64_t fetched,int64_t current,int ttl){

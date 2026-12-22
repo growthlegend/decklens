@@ -353,6 +353,9 @@ static void fastTests(const History& history){
     group.push_back({"AIRON","#YYY","JAPAN"});
     auto s=idx.publish("JAPAN",300,std::move(group));
     check(s->exact("airon")->tag=="#YYY"&&!s->exact("Airo"),"unique among 15k");
+    auto split=s->exact("A i r o n"),joined=s->exact("LynxMoon");
+    check(split&&split->tag=="#YYY"&&split->approximate&&joined&&joined->tag=="#ABC"&&joined->approximate,
+          "fast lookup matches OCR spacing in both directions and reports a correction");
     Query q;q.clan="JAPAN";q.names={"LyNnx moon","LyNnnx mvoon","lynNx mooon"};
     auto best=choose(s->players,q,s.get());
     check(best&&best->tag=="#ABC"&&best->approximate,"prepared fuzzy search");
@@ -365,6 +368,9 @@ static void fastTests(const History& history){
     Api cached({},[&](const string&)->string{++calls;throw Error("unexpected network");},&fresh);
     q.name="airon";
     check(cached.resolve(q).tag=="#YYY"&&calls==0&&cached.warm("japan")->clanCount==300,"index instead of API");
+    q.name="A i r o n";
+    check(cached.resolve(q).approximate&&choose(s->players,q,s.get())->approximate&&calls==0,
+          "spacing correction survives callers and a persisted index");
     auto restored=fresh.deck("ABC","auto");
     check(restored&&restored->age==12&&restored->h.forms.at(5).image=="h"&&restored->h.forms.at(6).kind==1,"persist hero and evo");
     check(!fresh.deck("#ABC","pvp")&&!fresh.deck("#YYY","auto"),"deck isolation");
@@ -372,6 +378,8 @@ static void fastTests(const History& history){
     check(idx.get("Japan")==s,"failed save keeps original");
     idx.publish("ABC123",2,{{"Twin","#AAA","ABC123"},{"twin","#BBB","ABC123"}});
     raises<Ambiguous>([&]{idx.get("АВС123")->exact("Twin");},"twin in lookalike clan");
+    idx.publish("ABC123",2,{{"A I R O N","#AAA","ABC123"},{"Airon","#BBB","ABC123"}});
+    raises<Ambiguous>([&]{idx.get("ABC123")->exact("Air on");},"two tags differing only by spacing");
     idx.publish("ABC123",2,{{"AIRON","#AAA","ABC123"},{"AIRON🎯","#BBB","ABC123"}});
     raises<Ambiguous>([&]{idx.get("ABC123")->exact("AIRON");},"symbols in competing name");
     t=50000+FastIndex::deckTTL;

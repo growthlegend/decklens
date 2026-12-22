@@ -108,7 +108,7 @@ optional<Player> choose(const vector<Player>& players,const Query& q,const Snaps
         if(&prepared->players!=&players||prepared->features.size()!=players.size()||prepared->key!=clanKey(q.clan))
             throw Error("Несовместимый поисковый индекс.");
         if(auto p=prepared->exact(q.name)){
-            p->approximate=fold(p->clan)!=fold(q.clan);return p;
+            p->approximate|=fold(p->clan)!=fold(q.clan);return p;
         }
     }else if(!q.name.empty()){
         auto requested=nickKey(q.name);
@@ -458,7 +458,7 @@ Player Api::resolve(const Query& q){
     if(canIndex){
         if(auto local=index->get(q.clan)){
             if(auto p=local->exact(q.name)){
-                p->approximate=fold(p->clan)!=fold(q.clan);
+                p->approximate|=fold(p->clan)!=fold(q.clan);
                 return *p;
             }
             if(q.alternatives.empty()){

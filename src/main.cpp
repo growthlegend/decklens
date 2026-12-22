@@ -475,7 +475,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
             if(auto group=idx->get(r.clan)){
                 try{
                     if(auto hit=group->exact(r.name)){
-                        hit->approximate=fold(hit->clan)!=fold(r.clan);
+                        hit->approximate|=fold(hit->clan)!=fold(r.clan);
                         if(auto cached=idx->deck(hit->tag,o.mode)){
                             deliver({*hit,cached->h,cached->age});return true;
                         }
