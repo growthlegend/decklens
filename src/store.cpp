@@ -166,6 +166,24 @@ StoreStats PlayerStore::stats()const{
     return {number(s,"SELECT count(*) FROM players"),number(s,"SELECT count(*) FROM clans"),
             fs::file_size(db->config.file),db->available(),db->config.reserve};
 }
+bool PlayerStore::empty()const{
+    return number(db->handle(),"SELECT NOT EXISTS(SELECT 1 FROM players)")!=0;
+}
+optional<string> PlayerStore::due(Refresh kind,int64_t before)const{
+    Statement query(db->handle(),kind==Refresh::Clan?
+        "SELECT tag FROM clans WHERE last_roster<? ORDER BY last_roster,rowid LIMIT 1":
+        "SELECT tag FROM players WHERE last_log<? ORDER BY last_log,rowid LIMIT 1");
+    query.bind(1,before);
+    if(!query.next())return {};
+    return tag(query.text(0));
+}
+void PlayerStore::refreshed(Refresh kind,const string& id,int64_t stamp){
+    db->transaction([&]{
+        Statement update(db->handle(),kind==Refresh::Clan?
+            "UPDATE clans SET last_roster=? WHERE tag=?":"UPDATE players SET last_log=? WHERE tag=?");
+        update.bind(1,stamp);update.bind(2,tag(id));update.run();
+    });
+}
 void PlayerStore::write(std::span<const SeenPlayer> rows){
     if(rows.empty())return;
     if(rows.size()>batchSize)throw Error("Слишком большая транзакция игроков.");

@@ -1,5 +1,6 @@
 #include "scenarios.hpp"
 #include "catalog.hpp"
+#include "sync.hpp"
 #include <sys/stat.h>
 #include <unistd.h>
 using namespace scenarios;
@@ -128,9 +129,67 @@ static void liveDatabase(){
     check(db.stats().players==3,"low space never breaks the successful lookup");
 }
 
+static void syncTests(){
+    TempStore tmp;
+    Options o;o.me="#OWN";o.requests=2;
+    vector<string> calls;
+    int waits=0;
+    auto pace=[&]{++waits;};
+    auto fetch=[&](const string& path)->string{
+        calls.push_back(path);
+        if(path=="/players/%23OWN/battlelog")return journal({battle("PvP","Ladder")}).dump();
+        if(path=="/clans/%23ST1")return R"({"tag":"#ST1","name":"North Star","members":2,
+            "memberList":[{"name":"Nova","tag":"#XYZ"},{"name":"Nick","tag":"#DEF"}]})";
+        if(path=="/players/%23XYZ/battlelog"||path=="/players/%23DEF/battlelog")return "[]";
+        throw Error("Unexpected sync path "+path);
+    };
+    {
+        PlayerStore store(tmp.config());
+        auto r=syncPlayers(store,o,fetch,pace);
+        check(r.requests==2&&waits==1&&r.observations==4&&r.skipped==0,"paced log then discovered clan");
+        check(store.stats().players==3&&store.stats().clans==1,"upsert observed players");
+    }
+    o.me.clear();o.requests=1;
+    PlayerStore store(tmp.config());
+    auto second=syncPlayers(store,o,fetch,pace);
+    check(second.requests==1&&calls.back()=="/players/%23XYZ/battlelog","resume persisted work after reopening");
+    auto offline=[&](const string&)->string{throw Error("HTTP 429");};
+    o.requests=30;
+    raises<Error>([&]{syncPlayers(store,o,offline,pace);},"stop on rate limit");
+    auto third=syncPlayers(store,o,fetch,pace);
+    check(third.requests==1&&calls.back()=="/players/%23DEF/battlelog","failed work is still pending");
+    check(syncPlayers(store,o,fetch,pace).requests==0,"do not repeat recent requests");
+    tmp.space=defaultReserve;
+    o.me="#OWN";
+    auto count=calls.size();
+    raises<LowSpace>([&]{syncPlayers(store,o,fetch,pace);},"stop before API calls at reserve");
+    check(calls.size()==count,"no network under pressure");
+    tmp.space+=gibibyte;
+    o.me.clear();o.clanTag="#BAD";
+    auto incomplete=[](const string&)->string{
+        return R"({"tag":"#BAD","name":"North Star","members":3,"memberList":[{"tag":"#GHI","name":"New"}]})";
+    };
+    raises<Error>([&]{syncPlayers(store,o,incomplete,pace);},"skip incomplete clan");
+    check(store.stats().players==3,"partial membership not inserted");
+    TempStore other;
+    PlayerStore empty(other.config());
+    o.clanTag.clear();o.requests=2;
+    auto board=[](const string& path)->string{
+        if(path.starts_with("/locations/global/pathoflegend/players"))throw NotFound("missing board");
+        if(path.starts_with("/locations/global/rankings/players"))return R"({"items":[
+            {"name":"King","tag":"#123","clan":{"name":"Stars","tag":"#NNN"}},{"name":"Queen","tag":"#456"}]})";
+        throw Error(path);
+    };
+    auto seeded=syncPlayers(empty,o,board,pace);
+    check(seeded.requests==2&&seeded.skipped==1&&empty.stats().players==2,"bootstrap from one board");
+    o.requests=1;
+    auto disappeared=[](const string&)->string{throw NotFound("gone");};
+    check(syncPlayers(empty,o,disappeared,pace).skipped==1,"deleted clan or player does not starve the queue");
+}
+
 int main(){
     try{
-        storeTests();liveDatabase();
+        storeTests();liveDatabase();syncTests();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

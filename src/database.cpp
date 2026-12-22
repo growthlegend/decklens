@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "sync.hpp"
 
 namespace dl {
 StoreConfig storeConfig(const Options& o){
@@ -65,6 +66,20 @@ void databaseCommand(const Options& o){
         cout<<"Игроков — "<<s.players<<" · Кланов — "<<s.clans
             <<"\nРазмер — "<<s.bytes<<" байт · свободно "<<s.free/gibibyte<<" ГиБ.\n";
         try{db.checkSpace();}catch(const LowSpace& e){cout<<e.what()<<'\n';}
+    }else if(action=="sync"){
+        db.checkSpace();
+        init_network();
+        auto settings=Settings::read();
+        auto report=syncPlayers(db,o,[&](const string& path){
+            return get_game(settings.key,path,now()+8);
+        },[]{
+            // At most two requests per second, including retries and seeds.
+            for(int i=0;i<10&&!stop;++i)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        });
+        auto s=db.stats();
+        cout<<"Запросов — "<<report.requests<<" · пропущено — "<<report.skipped
+            <<" · обработано строк — "<<report.observations<<"\nИгроков — "<<s.players<<" · кланов — "<<s.clans<<'\n';
+        if(!s.players)cout<<"Попробуй db sync --me '#СВОЙТЕГ' или --clan-tag '#ТЕГКЛАНА'.\n";
     }else if(action=="import"){
         importFile(db,o.args.at(1));
     }else if(action=="find"){

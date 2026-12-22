@@ -24,6 +24,7 @@ static void help(){
   ./decklens watch --live --tentative --me '#MYTAG' --pip --rtmp 192.168.31.17
   ./decklens find 'A i r o n' --live --tentative --no-clan [--me '#MYTAG']
   ./decklens db status [--db-path FILE]
+  ./decklens db sync [--me '#MYTAG'] [--clan-tag '#CLAN'] [--requests 25]
   ./decklens db import players.jsonl [--reserve-gib 200]
   ./decklens db find 'Nickname' ['Clan Name' | --no-clan]
   ./decklens find AIRON JAPAN --live --tentative --db [--db-path FILE]
@@ -53,7 +54,7 @@ static void help(){
 )";
 }
 static Options parse(int argc,char** argv){
-    bool budgetSpecified=false,reserveSpecified=false;
+    bool budgetSpecified=false,reserveSpecified=false,requestsSpecified=false;
     Options o;o.cmd=argc<2?"help":argv[1];
     for(int i=2;i<argc;++i){
         string a=argv[i];
@@ -86,6 +87,10 @@ static Options parse(int argc,char** argv){
             reserveSpecified=true;o.reserve=integer();
             if(o.reserve<1)throw Error("Оставь на диске минимум 1 ГиБ.");
         }
+        else if(a=="--requests"){
+            requestsSpecified=true;o.requests=integer();
+            if(o.requests<1)throw Error("Укажи от 1 до 99999 запросов.");
+        }
         else if(a=="--no-clan")o.noClan=true;
         else if(a=="--tentative")o.tentative=true;
         else if(a=="--budget-ms"){budgetSpecified=true;o.budget=integer();if(o.budget<100||o.budget>10000)throw Error("Допустимый бюджет от 100 до 10000 мс.");}
@@ -109,11 +114,15 @@ static Options parse(int argc,char** argv){
         else o.args.push_back(a);
     }
     if(o.cmd=="help"||o.cmd=="--help"||o.cmd=="-h"){o.cmd="help";return o;}
+    if(requestsSpecified&&(o.cmd!="db"||o.args.empty()||o.args[0]!="sync"))
+        throw Error("--requests доступен только в db sync.");
     if(o.cmd=="db"){
         if(o.live||o.fast||o.refresh||o.rtmp||o.x11||o.airplay||o.pip||o.preview||o.tentative||budgetSpecified||
-           o.args.empty())throw Error("Используй db status, db import или db find без параметров видео.");
+           o.args.empty())throw Error("Используй db status, db sync, db import или db find без параметров видео.");
         auto& action=o.args[0];
+        if(action!="sync"&&(!o.me.empty()||!o.clanTag.empty()))throw Error("Теги можно задать в db sync.");
         if((action=="status"&&o.args.size()==1&&!o.noClan)||
+           (action=="sync"&&o.args.size()==1&&!o.noClan)||
            (action=="import"&&o.args.size()==2&&!o.noClan)||
            (action=="find"&&(o.args.size()==2||(o.args.size()==3&&!o.noClan))))return o;
         throw Error("Проверь команду db в ./decklens help");

@@ -23,6 +23,7 @@ struct StoreStats {
     int64_t players=0,clans=0;
     uint64_t bytes=0,free=0,reserve=0;
 };
+enum class Refresh {Clan, Player};
 fs::path databasePath();
 StoreConfig storeConfig(const Options&);
 void databaseCommand(const Options&);
@@ -41,6 +42,9 @@ public:
     void write(std::span<const SeenPlayer>);
     void checkSpace()const;
     StoreStats stats()const;
+    bool empty()const;
+    optional<string> due(Refresh,int64_t before)const;
+    void refreshed(Refresh,const string& id,int64_t stamp);
     vector<SeenPlayer> find(const string& name,const optional<string>& clan={},int limit=20)const;
     // Never use a local hit as proof of the opponent's identity.
     optional<SeenPlayer> hint(const Query&)const;

@@ -104,7 +104,7 @@ inline constexpr int reserveGiB=200;
 struct Options {
     string dbFile;
     bool db=false;
-    int reserve=reserveGiB;
+    int reserve=reserveGiB,requests=25;
     string nickLang,clanLang;
     string cmd,ip="auto",me,clanTag,mode="auto",lang="auto",video,dump;
     bool live=false,tentative=false;
