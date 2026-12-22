@@ -75,6 +75,21 @@ def evaluate(net, data, alphabet, device, verbose=False, unknown=False):
     return matches/len(x), exact/len(x)
 
 
+def perturb(inp):
+    # The four-column stride should not make a letter depend on where the
+    # preceding glyph ended. Jitter inside the eight-pixel blank margins.
+    n, height, width = inp.shape
+    offset = torch.rand(n, 4, device=inp.device)*2-1
+    theta = torch.zeros(n, 2, 3, device=inp.device)
+    theta[:,0,0] = 1 + .006*offset[:,0]
+    theta[:,1,1] = 1 + .035*offset[:,1]
+    theta[:,0,2] = 6*offset[:,2]/width
+    theta[:,1,2] = 1.2*offset[:,3]/height
+    grid = F.affine_grid(theta, (n,1,height,width),align_corners=False)
+    moved = F.grid_sample(inp[:,None], grid, align_corners=False)[:,0]
+    return torch.where(torch.rand((n,1,1),device=inp.device) < .75, moved, inp)
+
+
 def train(args):
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)
@@ -88,7 +103,7 @@ def train(args):
     parts = ["train", "extra"]
     if args.extended:
         alphabet += (args.data/"extension.txt").read_text(encoding="utf-8")
-        parts += ["styles-train", "mixed-train"]
+        parts += ["styles-train", "mixed-train", "balance-train"]
     files = [np.load(args.data/f"{part}.npz") for part in parts]
     samples = {k:np.concatenate([f[k] for f in files]) for k in ("x", "y", "widths")}
     dev = dict(np.load(args.data/"dev.npz"))
@@ -113,6 +128,8 @@ def train(args):
         ids = torch.randint(len(x), (args.batch,))
         indices = ids.to(device)
         inp = x[indices].float()/255
+        if args.extended:
+            inp = perturb(inp)
         inp = inp * (.85 + .25 * torch.rand((args.batch, 1, 1), device=device))
         net.train()
         optimizer.zero_grad(set_to_none=True)

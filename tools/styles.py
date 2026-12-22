@@ -1,7 +1,7 @@
 """Additional fictional strings for decorated, mixed and shaped scripts."""
 import random
 from nicknames import (LATIN, CYR, HANS, HANT, KANA, HANGUL, WORDS, SYMBOLS,
-                       key, unknown_rows)
+                       key, label, unknown_rows)
 
 EMOJI = "✨❤⚡❄⭐⚜❣✌☘☠👑🔥⚔💀💎🌙🐉😈⚽🎯🦋🌟🍀😎😂💔🌹💕🏆"
 ACCENTED = "áéíóúñüçöäøàèìòùâêîôûãõåæëïýčšğŽŁńęźćıİßşăřŷőű"
@@ -90,3 +90,22 @@ def mixed_rows(split, count, known, seen):
         if len(rows) == count:
             return rows
     raise ValueError("Too many repeated mixed names")
+
+
+def balance_rows(count, seen):
+    """Expand only the training split, keeping all existing validation sets."""
+    rng = random.Random(183)
+    groups = ("latin", "cyrillic", "greek", "mixed", "accented", "arabic")
+    rows = []
+    for i in range(count):
+        group = groups[i % len(groups)]
+        for _ in range(500):
+            s = (style_label if group in STYLES else label)(rng, group)
+            normalized = key(s)
+            if 2 <= len(s) <= 16 and normalized not in seen:
+                break
+        else:
+            raise ValueError(f"Too many collisions in {group}")
+        seen.add(normalized)
+        rows.append((group, s, s[::-1] if group=="arabic" else s))
+    return rows

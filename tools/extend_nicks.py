@@ -2,7 +2,7 @@
 from pathlib import Path
 import random
 
-from styles import style_rows, mixed_rows
+from styles import style_rows, mixed_rows, balance_rows
 from nicknames import key, UNKNOWN_HAN, UNKNOWN_HANGUL
 from render_nicks import save_samples
 
@@ -19,6 +19,7 @@ def extend(data):
     for i, part in enumerate(("train","dev","test")):
         sets["styles-"+part] = style_rows(50000 if i==0 else 1000, 157+i, seen)
         sets["mixed-"+part] = mixed_rows(part, 18000 if i==0 else 450, set(base), seen)
+    sets["balance-train"] = balance_rows(48000, seen)
     # Append only glyphs observed in the training split, after both reserved IDs.
     original = base+UNKNOWN_HAN+UNKNOWN_HANGUL
     extra = set("".join(s for k in ("styles-train","mixed-train") for _,_,s in sets[k]))

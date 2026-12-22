@@ -55,6 +55,14 @@ class DatasetTest(unittest.TestCase):
             self.assertTrue(all(2 <= len(t) <= 16 for _, t, _ in rows+mixed))
         self.assertEqual(len(seen), 2100)
 
+    def test_extra_training_never_reuses_dev_names(self):
+        from styles import balance_rows
+        reserved = {key(s) for _,_,s in make_labels("dlname", 600, 300, 300, 785)}
+        rows = balance_rows(600, reserved.copy())
+        self.assertTrue(all(key(s) not in reserved for _,s,_ in rows))
+        self.assertEqual(len({key(s) for _,s,_ in rows}), 600)
+        self.assertEqual(sum(group=="cyrillic" for group,_,_ in rows), 100)
+
     def test_scripts_are_present_in_every_split(self):
         for model, representatives in [("dlname", ["abcxyz", "абвдг", "αβγλδ"]),
                                         ("dlcjk", ["龙风云战", "龍風雲戰", "かさはアク", "빛별하늘"])]:
