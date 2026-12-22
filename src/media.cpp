@@ -73,6 +73,17 @@ struct Child {
         while(waitpid(pid,nullptr,0)<0&&errno==EINTR){}
     }
 };
+// FFmpeg 6.1 initializes prev_selected_n to zero. Waiting for it to be NaN
+// delays the first frame until the frame-count fallback. Start at n=0 for
+// all inputs, then handle timestamps, clock resets and missing timestamps.
+static string frameFilter(const Options& o){
+    const bool liveRtmp=o.live&&o.rtmp;
+    const bool fast=(o.fast||o.live)&&o.video.empty();
+    const string seconds=liveRtmp?"0.049":fast?"0.10":"0.24";
+    const int fallback=liveRtmp?4:fast?7:15;
+    return "select='eq(n,0)+gte(t-prev_selected_t,"+seconds+
+           ")+lt(t,prev_selected_t)+gte(n-prev_selected_n,"+to_string(fallback)+")'";
+}
 class Pipe {
     Child air,decoder;
     bool receive(void* p,size_t bytes){
@@ -124,10 +135,7 @@ public:
         }else throw Error("Укажи --rtmp IP, --x11, --airplay или --video файл.");
         add({"-map","0:v:0","-an","-sn","-dn","-filter_threads","1"});
         if(single)add({"-frames:v","1"});
-        else if(o.live&&o.rtmp)add({"-vf","select='isnan(prev_selected_n)+gte(t-prev_selected_t,0.049)+lt(t,prev_selected_t)+gte(n-prev_selected_n,4)'","-fps_mode","passthrough"});
-        else if((o.fast||o.live)&&o.video.empty())add({"-vf","select=\x27isnan(prev_selected_n)+gte(t-prev_selected_t,0.10)+lt(t,prev_selected_t)+gte(n-prev_selected_n,7)\x27","-fps_mode","passthrough"});
-        else add({"-vf","select='isnan(prev_selected_n)+gte(t-prev_selected_t,0.24)"
-                        "+lt(t,prev_selected_t)+gte(n-prev_selected_n,15)'","-fps_mode","passthrough"});
+        else add({"-vf",frameFilter(o),"-fps_mode","passthrough"});
         add({"-pix_fmt","rgb24","-c:v","ppm","-threads","1","-f","image2pipe","-flush_packets","1","pipe:1"});
         decoder.start(std::move(cmd),air.fd);
     }
