@@ -1,4 +1,5 @@
 #include "live.hpp"
+#include "matcher.hpp"
 #include <tuple>
 namespace dl {
 namespace {
@@ -12,14 +13,55 @@ void checkTime(double end){
     if(stop)throw Error("Остановлено.");
     if(now()>=end)throw Miss("Время поиска истекло. Подтверждённой колоды нет.");
 }
+vector<string> clanLabels(const Query& q){
+    vector<string> labels{clean(q.clan)};
+    if(q.manual||q.name.empty()||q.clan.empty())return labels;
+    set<string> seen{fold(q.clan)};
+    auto add=[&](const string& text){
+        if(labels.size()<3&&chars(text).size()>=3&&seen.insert(fold(text)).second)
+            labels.push_back(clean(text));
+    };
+    for(auto& [name,clan]:q.pairs){
+        if(nickKey(name)!=nickKey(q.name))return {};
+        add(clan);
+    }
+    auto primary=chars(clanKey(q.clan));
+    for(auto& label:q.alternatives){
+        auto other=chars(clanKey(label));
+        if(other==primary||(primary.size()>=5&&rowDistance(primary,other)==1))add(label);
+    }
+    return labels;
+}
+}
+bool LiveAttempts::admit(const Query& q){
+    if(q.name.empty()&&(q.names.size()<3||!coherent(q)))return false;
+    auto labels=clanLabels(q);
+    if(labels.empty())return false;
+    for(auto& label:labels)label=fold(label);
+    std::sort(labels.begin(),labels.end());
+    if(q.clan.empty())labels.push_back(nickKey(q.name));
+    if(tried.size()<3&&tried.insert(labels).second){
+        retry={};
+        lastNames.clear();
+        return true;
+    }
+    if(retry.players.empty()||retry.key!=clanKey(q.clan))return false;
+    auto names=q.names;
+    names.push_back(q.name);
+    if(lastNames==names)return false;
+    lastNames=std::move(names);
+    return true;
 }
 LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& ranks,
                       double deadline,const TimedFetch& fetch,const BatchFetch& batch,const PublishLive& preview,LiveRetry* retry){
-    // No persistent or cross-match collection. Curl can reuse the connection.
     Query q=initial;
     string nick=nickKey(q.name);
     const string key=clanKey(q.clan);
     if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
+    auto labels=clanLabels(q);
+    if(labels.empty())throw NeedLabels("Не совпадают ники на разных кадрах.");
+    set<string> keys;
+    for(auto& label:labels)keys.insert(clanKey(label));
     vector<Candidate> list;
     set<string> known;
     bool more=false;
@@ -56,7 +98,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             if(team.size()!=1||enemy.size()!=1||fold(team.at(0)["tag"].text())!=fold(me))continue;
             auto p=enemy.at(0);
             auto group=clean(p["clan"]["name"].text()),name=clean(p["name"].text());
-            if(name.empty()||clanKey(group)!=key||p["tag"].text().empty())continue;
+            if(name.empty()||!keys.contains(clanKey(group))||p["tag"].text().empty())continue;
             auto id=tag(p["tag"].text());
             candidates[id]={name,id,group};
             auto other=Json::object();
@@ -86,8 +128,8 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
         }
     }
     if(solo){
-        if(!o.tentative)throw Miss("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
-        if(nick.empty()||chars(nick).size()<3)throw Miss("Недостаточно символов для поиска без клана.");
+        if(!o.tentative)throw NeedLabels("Для поиска без клана нужен свой повтор с --me или предварительный режим --tentative.");
+        if(nick.empty()||chars(nick).size()<3)throw NeedLabels("Недостаточно символов для поиска без клана.");
         // Search two bounded public boards. They do not enumerate all players.
         map<string,Player> hits;
         int available=0;
@@ -115,7 +157,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
         checkTime(deadline);
         if(!available)throw Miss("Оба рейтинга недоступны. Для своих повторов укажи --me.");
         if(hits.size()>1)throw Ambiguous("В рейтингах несколько игроков без клана с этим именем.");
-        if(hits.empty())throw Miss("Нет совпадения без клана в доступных данных. Для своих повторов укажи --me '#СВОЙТЕГ'.");
+        if(hits.empty())throw NeedLabels("Нет совпадения без клана в доступных данных. Для своих повторов укажи --me '#СВОЙТЕГ'.");
         auto p=hits.begin()->second;
         auto profile=read("/players/"+url(p.tag));
         if(fold(profile["tag"].text())!=fold(p.tag)||nickKey(profile["name"].text())!=nick||
@@ -123,9 +165,11 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             throw Miss("Профиль не подтвердил ник и отсутствие клана.");
         return report(p,true,"Без клана · совпадение в рейтинге");
     }
+    const auto visibleClan=visual(q.clan);
+    const bool allowDecoration=!q.manual&&!nick.empty()&&chars(visibleClan).size()>=3;
     auto append=[&](const Json& j){
         auto name=clean(j["name"].text());
-        if(name.empty()||clanKey(name)!=key)return;
+        if(name.empty()||(!keys.contains(clanKey(name))&&!(allowDecoration&&visual(name)==visibleClan)))return;
         auto id=tag(j["tag"].text());
         if(!known.insert(id).second)return;
         auto badge=std::find(ranks.begin(),ranks.end(),j["badgeId"].number());
@@ -142,10 +186,13 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
            j["members"].number()==int64_t(members.size())&&j["paging"]["cursors"]["after"].text().empty())
             included=members;
     }else{
-        if(chars(clean(q.clan)).size()<3)throw Miss("Для короткого названия нужен тег клана.");
+        if(chars(clean(q.clan)).size()<3)throw NeedLabels("Для короткого названия нужен тег клана.");
         // A single large page usually saves several round trips. Honor all returned cursors.
         // On HTTP 400 retry the same search once with the older page size.
-        for(auto& text:spellings(q.clan)){
+        set<string> queried;
+        for(auto& label:labels)for(auto& text:spellings(label)){
+            if(!queried.insert(fold(text)).second)continue;
+            if(o.trace)cout<<"Поиск клана «"<<text<<"»"<<std::endl;
             string base="/clans?name="+url(text)+"&limit=";
             int limit=400;
             string cursor;
@@ -169,7 +216,7 @@ LiveResult lookupLive(const Options& o,const Query& initial,const vector<int>& r
             }
         }
     }
-    if(list.empty())throw Miss("По прочитанному названию нет подходящих кланов.");
+    if(list.empty())throw NeedLabels("По прочитанному названию нет подходящих кланов.");
     // The badge and clan activity only change the order of network requests.
     // They never identify a player, and never exclude a clan.
     std::stable_sort(list.begin(),list.end(),[](auto& a,auto& b){

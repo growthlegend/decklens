@@ -314,7 +314,8 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
     Tracker tracker;
     PairGate gate;
     BadgeVotes votes;
-    LiveRetry retry;
+    LiveAttempts live;
+    auto& retry=live.retry;
     FrameTap newest;
     int index=0,previous=-1,attempts=0,round=0,pendingRound=0,passes=0;
     bool done=false,replay=false;
@@ -342,9 +343,10 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         }
         if(attempts==5&&!done)cout<<"Лимит попыток. Уточни тег или проверь индекс.\n";
     };
-    auto noLiveResult=[&](const string& reason){
+    auto noLiveResult=[&](string reason){
+        if(reason.empty())reason=live.reason.empty()?"Нет устойчивого чтения":live.reason;
         done=true;
-        retry={};
+        live={};
         if(panel)panel->clear(true);
         if(!stop)cout<<"Нет прогноза · "<<reason<<" ("<<std::lround((now()-first)*1000)<<" мс)."<<std::endl;
     };
@@ -352,7 +354,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         if(last<0)return;
         if(panel)panel->clear();
         ++round;done=false;previous=-1;passes=0;last=lastLabel=-1000;
-        tracker.clear();gate.reset();votes.reset();retry={};
+        tracker.clear();gate.reset();votes.reset();live={};
     };
     frames(o,[&](const Image& frame){
         double stamp=o.video.empty()?(frame.received>0?frame.received:now()):index*.25;
@@ -363,7 +365,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         if(!raw){
             gate.reset();
             if(stamp-last<2)finish();
-            if(o.live&&!done&&last>=0&&now()-first>=o.budget*.001)noLiveResult("Нет устойчивого чтения");
+            if(o.live&&!done&&last>=0&&now()-first>=o.budget*.001)noLiveResult({});
             if(stamp-last>8&&(panel||idx||o.live)&&(!o.live||done))gap();
             if(stamp-hint>7){cout<<vision.reason<<std::endl;hint=stamp;}
             return true;
@@ -371,7 +373,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         auto& r=*raw;
         if(o.debug)printOCR(r);
         if(stamp-last>20||r.replay!=replay||r.seconds>previous+20){
-            tracker.clear();gate.reset();votes.reset();retry={};done=false;attempts=0;tried.clear();cooldown=-1000;
+            tracker.clear();gate.reset();votes.reset();live={};done=false;attempts=0;tried.clear();cooldown=-1000;
             ++round;first=stamp;
             if(panel)panel->clear();
         }
@@ -385,19 +387,18 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         auto q=tracker.add(r,stamp,!o.me.empty()&&o.clanTag.empty()&&r.replay);
         if(o.live){
             if(now()-first>=o.budget*.001){
-                noLiveResult(retry.players.empty()?"OCR не получил устойчивые чтения":"Ник не совпал с уже полученными составами");
+                noLiveResult({});
                 return true;
             }
             if(gate.add(r,stamp)&&retry.players.empty()&&(!q||q->names.size()<3)){
                 Query exact;exact.name=r.name;exact.clan=r.clan;exact.replay=r.replay;
                 q=std::move(exact);
             }
-            if(!q||!q->pairs.empty()||(q->name.empty()&&(q->names.size()<3||!coherent(*q))))return true;
+            if(!q||!live.admit(*q))return true;
             bool recheck=!retry.players.empty();
-            if(recheck&&retry.key!=clanKey(q->clan))return true;
             if(o.trace&&!recheck)cout<<"До поиска · "<<std::lround((now()-first)*1000)
                 <<" мс · чтений ника "<<(q->names.empty()?size_t(2):q->names.size())<<(q->clan.empty()?" · нет строки клана":"")<<std::endl;
-            if(!recheck)retry.refresh=[&]()->optional<Query>{
+            if(!recheck)retry.refresh=[&,clan=clanKey(q->clan)]()->optional<Query>{
                 if(!newest)return {};
                 auto next=newest();
                 if(!next)return {};
@@ -407,7 +408,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 auto& v=*reading;
                 if(v.replay!=replay||v.seconds>previous+20)
                     throw Miss("Смена боя во время поиска.");
-                if(v.clan.empty()||clanKey(v.clan)!=clanKey(r.clan))return {};
+                if(v.clan.empty()||clanKey(v.clan)!=clan)return {};
                 if(o.debug)printOCR(v);
                 auto updated=tracker.add(v,next->received);
                 if(gate.add(v,next->received)){
@@ -420,9 +421,14 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
             done=true;
             try{
                 runLive(o,*q,votes.best(q->clan),settings,panel.get(),first,&retry);
-                retry={};
+                live={};
+            }catch(const NeedLabels& e){
+                live.reason=e.what();
+                cout<<live.reason<<" Жду другое чтение в пределах лимита."<<std::endl;
+                done=false;
             }catch(const NeedName& e){
                 if(!recheck)cout<<e.what()<<std::endl;
+                live.reason="Ник не совпал с уже полученными составами";
                 done=false;
             }catch(const Error& e){noLiveResult(e.what());}
             return !stop;
@@ -481,7 +487,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
         if(!o.live||done||last<0)return 0.;
         auto until=first+o.budget*.001;
         if(now()<until)return until;
-        noLiveResult("Не хватило читаемых кадров");
+        noLiveResult({});
         return 0.;
     },o.live?&newest:nullptr);
 }
