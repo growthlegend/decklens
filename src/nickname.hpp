@@ -10,6 +10,6 @@ public:
     explicit NicknameNet(const fs::path&,const fs::path& cjk={});
     static std::shared_ptr<const NicknameNet> loadOptional(const fs::path& file);
     ~NicknameNet();
-    Hit read(const Crop&)const;
+    Hit read(const Crop&,int pass=0)const;
 };
 }

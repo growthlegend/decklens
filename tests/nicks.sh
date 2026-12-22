@@ -11,7 +11,7 @@ awk -F '\t' '
     $1=="unseen-kor" && $8=="nick/kor" && !$3 {kor++; next}
     $7==1 && $8=="nick/ctc" {ok++; next}
     {print "Unexpected result", $0; exit 1}
-    END {if (ok!=12 || han!=2 || kor!=2) exit 1}
+    END {if (ok!=18 || han!=2 || kor!=2) exit 1}
 ' "$tmp/samples"
 ./build/nick-eval tests/nicks samples combined > "$tmp/combined"
 awk -F '\t' '

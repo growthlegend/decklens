@@ -188,7 +188,7 @@ void Recognizer::setLabelNet(std::shared_ptr<const NicknameNet> net,bool clan){
 Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
     auto fallback=[&]{return clanLabel?read(crop,pass,quick):readTessName(crop,pass,quick);};
     if(!specialist||crop.v.empty())return fallback();
-    auto learned=specialist->read(crop);
+    auto learned=specialist->read(crop,pass);
     if(learned.source=="nick/han"||learned.source=="nick/kor"){
         // A character outside our small alphabet needs a full script model.
         // This also applies to the first, time-sensitive frames of a stream.
@@ -205,7 +205,7 @@ Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
     if(clanLabel)learned.source=learned.source=="nick/cjk"?"clan/cjk":"clan/ctc";
     // A filled CJK run already cleared both the similarity and class-margin
     // gates. Its weakest glyph score is not a Tesseract line confidence.
-    if(learned.source.ends_with("/cjk")||learned.second>=96)return learned;
+    if(learned.source.ends_with("/cjk")||learned.second>=90)return learned;
     auto standard=fallback();
     if(nickKey(standard.first)==nickKey(learned.first)){
         learned.second=max(standard.second,learned.second);

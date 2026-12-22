@@ -29,7 +29,7 @@ struct Layer {
         if(relu)for(float& v:y)v=max(0.f,v);
     }
 };
-int features(const Crop& crop,vector<float>& values){
+int features(const Crop& crop,int shift,vector<float>& values){
     if(crop.h!=84||crop.w<=28||crop.w>2048||crop.v.size()!=size_t(crop.w*crop.h))return 0;
     int body=crop.w-28;
     int target=max(1,int(std::lround(double(body)*height/56)));
@@ -45,11 +45,12 @@ int features(const Crop& crop,vector<float>& values){
     });
     values.assign(width*height,0);
     resample(body,target,[&](int col,int x,float weight){
-        for(int y=0;y<height;++y)values[(x+margin)*height+y]+=weight*vertical[col*height+y];
+        for(int y=0;y<height;++y)values[(x+margin+shift)*height+y]+=weight*vertical[col*height+y];
     });
     return visible;
 }
-Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,const Crop& crop,const CjkGlyphs* glyphs){
+Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,
+           const Crop& crop,int shift,const CjkGlyphs* glyphs){
     const int count=int(alphabet.size())+1;
     int previous=0;
     std::u32string result;
@@ -67,7 +68,7 @@ Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,
                 start=t;centers.push_back(0);
             }else probabilities.back()=max(probabilities.back(),1/denom);
             // The two strided convolutions advance four columns per CTC step.
-            centers.back()=(start+t)*2+.5f-margin;
+            centers.back()=(start+t)*2+.5f-margin-shift;
         }
         previous=index;
     }
@@ -132,14 +133,27 @@ std::shared_ptr<const NicknameNet> NicknameNet::loadOptional(const fs::path& fil
     catch(const Error& e){cerr<<e.what()<<" Продолжаю с Tesseract.\n";return {};}
 }
 NicknameNet::~NicknameNet()=default;
-Hit NicknameNet::read(const Crop& crop)const{
-    vector<float> x,y;
-    int visible=features(crop,x);
-    if(!visible)return {};
-    for(auto& layer:impl->layers){
-        layer.run(x,int(x.size())/layer.in,y,&layer!=&impl->layers.back());
-        x.swap(y);
+Hit NicknameNet::read(const Crop& crop,int pass)const{
+    auto infer=[&](int shift)->Hit{
+        vector<float> x,y;
+        int visible=features(crop,shift,x);
+        if(!visible)return {};
+        for(auto& layer:impl->layers){
+            layer.run(x,int(x.size())/layer.in,y,&layer!=&impl->layers.back());
+            x.swap(y);
+        }
+        return decode(x,(visible+3)/4,impl->alphabet,crop,shift,impl->glyphs.get());
+    };
+    // Offset successive frames inside the blank margin to avoid locking
+    // the same letter onto a bad stride boundary. Retry only weak CTC lines.
+    int first=pass==1?-1:pass==2?1:0;
+    auto answer=infer(first);
+    if(answer.source=="nick/ctc"&&answer.second<90){
+        for(int shift:{0,-1,1})if(shift!=first){
+            auto next=infer(shift);
+            if(next.source=="nick/ctc"&&next.second>answer.second)answer=std::move(next);
+        }
     }
-    return decode(x,(visible+3)/4,impl->alphabet,crop,impl->glyphs.get());
+    return answer;
 }
 }
