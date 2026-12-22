@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <cctype>
 #include <cstring>
+#include <limits>
 namespace dl {
 std::atomic<bool> stop{false};
 double now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
@@ -130,10 +131,15 @@ string tag(string s){
     return "#"+s;
 }
 Json Json::parse(const string& s){
-    json_tokener_error e;
-    auto* p=json_tokener_parse_verbose(s.c_str(),&e);
-    if(!p||e!=json_tokener_success)throw Error("Не удалось разобрать JSON.");
-    return Json(p);
+    if(s.size()>=std::numeric_limits<int>::max()||s.find('\0')!=s.npos)
+        throw Error("Недопустимый размер или нулевой байт в JSON.");
+    std::unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new(),json_tokener_free);
+    if(!parser)throw std::bad_alloc();
+    json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+    Json value(json_tokener_parse_ex(parser.get(),s.c_str(),int(s.size())+1));
+    if(!value.p||json_tokener_get_error(parser.get())!=json_tokener_success)
+        throw Error("Не удалось разобрать JSON.");
+    return value;
 }
 fs::path home(){
     auto x=std::getenv("XDG_CONFIG_HOME"),h=std::getenv("HOME");

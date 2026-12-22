@@ -61,8 +61,13 @@ public:
     Json(Json&& o) noexcept:p(std::exchange(o.p,nullptr)){}
     Json& operator=(Json v){std::swap(p,v.p);return *this;}
     ~Json(){if(p)json_object_put(p);}
-    bool is(json_type t)const{return p && json_object_get_type(p)==t;}
-    string text()const{return is(json_type_string)?json_object_get_string(p):"";}
+    bool is(json_type t)const{return p?json_object_get_type(p)==t:t==json_type_null;}
+    string text()const{
+        if(!is(json_type_string))return {};
+        string value(json_object_get_string(p),json_object_get_string_len(p));
+        if(value.find('\0')!=value.npos)throw Error("Нулевой байт в текстовом поле JSON.");
+        return value;
+    }
     int64_t number()const{return is(json_type_int)?json_object_get_int64(p):0;}
     bool yes()const{return p && json_object_get_boolean(p);}
     string dump()const{return p?json_object_to_json_string_ext(p,JSON_C_TO_STRING_PLAIN):"null";}

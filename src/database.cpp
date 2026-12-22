@@ -11,7 +11,7 @@ SeenPlayer readPlayer(const Json& row,Source source,int64_t stamp){
     auto clan=clean(group["name"].text());
     auto clanTag=group["tag"].text();
     if(name.empty()||name.size()>400||clan.size()>400||
-       (group.dump()!="null"&&!group.is(json_type_object))||(!clanTag.empty()&&clan.empty()))
+       (!group.is(json_type_null)&&!group.is(json_type_object))||(!clanTag.empty()&&clan.empty()))
         throw Error("Нет корректного ника или клана.");
     return {name,tag(row["tag"].text()),clan,clanTag.empty()?"":tag(clanTag),stamp,source};
 }
@@ -31,11 +31,15 @@ void importFile(PlayerStore& db,const string& file){
     try{
         while(!stop&&in.getline(line.data(),line.size())){
             ++number;
-            if(!*line.data())continue;
-            auto row=Json::parse(line.data());
-            auto stamp=row["seenAt"].number();
+            // getline counts a consumed newline, except on the final unterminated line.
+            auto bytes=size_t(in.gcount())-(in.eof()?0:1);
+            if(!bytes)continue;
+            auto row=Json::parse(string(line.data(),bytes));
+            auto when=row["seenAt"];
+            if(!when.is(json_type_null)&&(!when.is(json_type_int)||when.number()<=0))
+                throw Error("Поле seenAt должно содержать время Unix в секундах.");
             // An undated import is only a hint and must not overwrite live observations.
-            rows.push_back(readPlayer(row,Source::Import,stamp?stamp:1));
+            rows.push_back(readPlayer(row,Source::Import,when.is(json_type_null)?1:when.number()));
             if(rows.size()==PlayerStore::batchSize)saveBatch();
         }
         if(!stop){

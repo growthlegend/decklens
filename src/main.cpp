@@ -114,6 +114,7 @@ static Options parse(int argc,char** argv){
         else o.args.push_back(a);
     }
     if(o.cmd=="help"||o.cmd=="--help"||o.cmd=="-h"){o.cmd="help";return o;}
+    if(!validMode(o.mode))throw Error("Проверь --mode. Доступны auto, classic, pvp и pathoflegend.");
     if(requestsSpecified&&(o.cmd!="db"||o.args.empty()||o.args[0]!="sync"))
         throw Error("--requests доступен только в db sync.");
     if(o.cmd=="db"){
@@ -145,7 +146,6 @@ static Options parse(int argc,char** argv){
     if(o.pip&&(o.cmd!="watch"||o.preview||o.x11||o.airplay))
         throw Error("--pip предназначен для watch --rtmp. Отдельная проверка — panel --rtmp IP.");
     if(o.port<1024||o.port>65535)throw Error("Допустимый порт от 1024 до 65535.");
-    if(!validMode(o.mode))throw Error("Проверь --mode. Доступны auto, classic, pvp и pathoflegend.");
     if(o.noExamples&&o.cmd=="learn")throw Error("Убери --no-examples при добавлении примера.");
     int sources=o.rtmp+o.airplay+o.x11+!o.video.empty();
     if(sources>1)throw Error("Выбери один источник кадров.");

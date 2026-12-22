@@ -6,7 +6,7 @@ Form formOf(const Json& card){
     auto level=card["evolutionLevel"];
     auto n=level.number();
     if(level.is(json_type_int))f.kind=n>=0&&n<=2?int(n):3;
-    else if(level.dump()!="null")f.kind=3;
+    else if(!level.is(json_type_null))f.kind=3;
     auto urls=card["iconUrls"];
     if(f.kind==1)f.image=urls["evolutionMedium"].text();
     if(f.kind==2)f.image=urls["heroMedium"].text();
