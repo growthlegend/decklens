@@ -1,9 +1,11 @@
 #include "nickname.hpp"
-#include <bit>
+#include "cjk.hpp"
+#include "ocr_math.hpp"
 #include <cstring>
 
 namespace dl {
 namespace {
+using ocr::resample,ocr::readNumbers;
 constexpr int height=24,margin=8,maxWidth=384;
 struct Layer {
     int in,out,kernel,stride,dilation=1;
@@ -27,22 +29,6 @@ struct Layer {
         if(relu)for(float& v:y)v=max(0.f,v);
     }
 };
-template<class T> void readNumbers(std::ifstream& file,T* ptr,size_t count){
-    if(!file.read(reinterpret_cast<char*>(ptr),sizeof(T)*count))throw Error("Файл модели ника обрезан.");
-}
-// Separable antialiased bilinear resampling, including edge renormalization.
-// Vision supplies a tight 56px text body inside 14px white margins.
-template<class F> void resample(int source,int dest,F add){
-    float scale=float(source)/dest,support=max(1.f,scale);
-    for(int j=0;j<dest;++j){
-        float center=(j+.5f)*scale-.5f;
-        int left=max(0,int(std::ceil(center-support)));
-        int right=min(source-1,int(std::floor(center+support)));
-        float sum=0;
-        for(int i=left;i<=right;++i)sum+=max(0.f,support-std::abs(i-center));
-        for(int i=left;i<=right;++i)add(i,j,max(0.f,support-std::abs(i-center))/sum);
-    }
-}
 int features(const Crop& crop,vector<float>& values){
     if(crop.h!=84||crop.w<=28||crop.w>2048||crop.v.size()!=size_t(crop.w*crop.h))return 0;
     int body=crop.w-28;
@@ -63,7 +49,7 @@ int features(const Crop& crop,vector<float>& values){
     });
     return visible;
 }
-Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet){
+Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet,const Crop& crop,const CjkGlyphs* glyphs){
     const int count=int(alphabet.size())+1;
     int previous=0;
     std::u32string result;
@@ -81,22 +67,24 @@ Hit decode(const vector<float>& logits,int steps,const std::u32string& alphabet)
         }
         previous=index;
     }
-    // The two internal labels tell the caller to use a full script model.
-    // Never return a guessed replacement for an unsupported character.
-    if(result.find(U'\ue001')!=result.npos)return {"",0,"nick/han"};
-    if(result.find(U'\ue002')!=result.npos)return {"",0,"nick/kor"};
     if(result.empty()||result.size()>32)return {};
     float total=0,weakest=1;
     for(float p:probabilities){total+=p;weakest=min(weakest,p);}
     int confidence=int(std::lround(100*(.7f*total/probabilities.size()+.3f*weakest)));
+    // Private-use codes are routing decisions. Never return them as text.
+    if(result.find_first_of(U"\ue001\ue002")!=result.npos){
+        if(glyphs)if(auto hit=glyphs->complete(crop,result,confidence))return *hit;
+        return {"",0,result.find(U'\ue001')!=result.npos?"nick/han":"nick/kor"};
+    }
     return {clean(utf8(result)),confidence,"nick/ctc"};
 }
 }
 struct NicknameNet::Impl {
     std::u32string alphabet;
     vector<Layer> layers;
-    explicit Impl(const fs::path& path){
-        if(std::endian::native!=std::endian::little||sizeof(float)!=4)throw Error("Формат модели ника не поддерживается.");
+    std::unique_ptr<CjkGlyphs> glyphs;
+    Impl(const fs::path& path,const fs::path& cjk){
+        ocr::checkFormat();
         std::ifstream file(path,std::ios::binary);
         char magic[8];uint32_t count=0;
         readNumbers(file,magic,8);
@@ -111,20 +99,19 @@ struct NicknameNet::Impl {
         }
         if(!seen.contains(0xe001)||!seen.contains(0xe002))throw Error("В модели ника отсутствуют служебные символы.");
         layers={{24,96,5,2},{96,128,5,2},{128,192,5,1},{192,192,5,1,2},{192,192,3,1,4},{192,int(count)+1,1,1}};
-        auto load=[&](vector<float>& dst,int size){
-            dst.resize(size);
-            readNumbers(file,dst.data(),dst.size());
-            for(float v:dst)if(!std::isfinite(v)||std::abs(v)>1000)
-                throw Error("Неверные веса модели ника.");
-        };
         for(auto& layer:layers){
-            load(layer.bias,layer.out);
-            load(layer.weights,layer.in*layer.out*layer.kernel);
+            ocr::readWeights(file,layer.bias,layer.out);
+            ocr::readWeights(file,layer.weights,layer.in*layer.out*layer.kernel);
         }
-        if(file.peek()!=std::char_traits<char>::eof())throw Error("Лишние данные в файле модели ника.");
+        ocr::checkEnd(file);
+        std::error_code ec;
+        if(!cjk.empty()&&fs::is_regular_file(cjk,ec)){
+            try{glyphs=std::make_unique<CjkGlyphs>(cjk);}
+            catch(const Error& e){cerr<<e.what()<<" Редкие знаки прочитает Tesseract.\n";}
+        }
     }
 };
-NicknameNet::NicknameNet(const fs::path& path):impl(std::make_unique<Impl>(path)){}
+NicknameNet::NicknameNet(const fs::path& path,const fs::path& cjk):impl(std::make_unique<Impl>(path,cjk)){}
 NicknameNet::~NicknameNet()=default;
 Hit NicknameNet::read(const Crop& crop)const{
     vector<float> x,y;
@@ -134,6 +121,6 @@ Hit NicknameNet::read(const Crop& crop)const{
         layer.run(x,int(x.size())/layer.in,y,&layer!=&impl->layers.back());
         x.swap(y);
     }
-    return decode(x,(visible+3)/4,impl->alphabet);
+    return decode(x,(visible+3)/4,impl->alphabet,crop,impl->glyphs.get());
 }
 }

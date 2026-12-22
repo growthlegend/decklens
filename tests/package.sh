@@ -8,7 +8,7 @@ archive=decklens-arch-x86_64.tar.gz
 mkdir -p "$out"
 # Keep the release independent of untracked models, settings and player data.
 tar -czf "$out/$archive" --transform='s,^,decklens/,' \
-    decklens README.md assets/nick.bin badgeprints.json tests/{frame,noclan,spaced}.png \
+    decklens README.md assets/nick.bin assets/cjk.bin badgeprints.json tests/{frame,noclan,spaced}.png \
     web/{sender,viewer}.html web/art/{0..7}.png
 cd "$out"
 sha256sum "$archive" > "$archive.sha256"

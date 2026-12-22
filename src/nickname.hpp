@@ -7,7 +7,7 @@ class NicknameNet {
     struct Impl;
     std::unique_ptr<Impl> impl;
 public:
-    explicit NicknameNet(const fs::path&);
+    explicit NicknameNet(const fs::path&,const fs::path& cjk={});
     ~NicknameNet();
     Hit read(const Crop&)const;
 };

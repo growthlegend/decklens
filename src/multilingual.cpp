@@ -184,7 +184,7 @@ void Recognizer::enableNicknameModel(const fs::path& dir){
 void Recognizer::enableNicknameNet(const fs::path& file){
     std::error_code ec;
     if(!automatic||digits||!fs::is_regular_file(file,ec))return;
-    try{specialist=std::make_unique<NicknameNet>(file);}
+    try{specialist=std::make_unique<NicknameNet>(file,file.parent_path()/"cjk.bin");}
     catch(const Error& e){cerr<<e.what()<<" Продолжаю с Tesseract.\n";}
 }
 Hit Recognizer::readName(const Crop& crop,int pass,bool quick){

@@ -13,6 +13,11 @@ awk -F '\t' '
     {print "Unexpected result", $0; exit 1}
     END {if (ok!=12 || han!=1 || kor!=1) exit 1}
 ' "$tmp/samples"
+./build/nick-eval tests/nicks samples combined > "$tmp/combined"
+awk -F '\t' '
+    /^unseen-/ && $8=="nick/cjk" && $7==1 {hit++}
+    END {if (hit!=2) {print "CJK full-name matches", hit+0, "of 2"; exit 1}}
+' "$tmp/combined"
 # A broken optional model must fall back locally, never abort an OCR session.
 mkdir "$tmp/assets"
 cp decklens "$tmp/"
@@ -20,6 +25,11 @@ head -c 1024 assets/nick.bin > "$tmp/assets/nick.bin"
 "$tmp/decklens" scan tests/frame.png > "$tmp/without" 2> "$tmp/warning"
 grep -Fq 'Распознано «Nova» / «North Star»' "$tmp/without"
 grep -Fq 'Продолжаю с Tesseract' "$tmp/warning"
+cp assets/nick.bin "$tmp/assets/nick.bin"
+head -c 1024 assets/cjk.bin > "$tmp/assets/cjk.bin"
+"$tmp/decklens" scan tests/frame.png --debug-ocr > "$tmp/ctc" 2> "$tmp/warning"
+grep -Fq 'nick/ctc / ' "$tmp/ctc"
+grep -Fq 'Редкие знаки прочитает Tesseract' "$tmp/warning"
 for damaged in bad-header trailing; do
     cp assets/nick.bin "$tmp/damaged"
     if [[ $damaged == bad-header ]]; then
