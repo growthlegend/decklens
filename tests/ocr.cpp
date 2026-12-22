@@ -73,11 +73,17 @@ static void pipeline(const Query& q){
     }
 }
 
-int main(){
+int main(int argc,char** argv){
     try{
+        auto img=still("tests/frame.png");
+        if(argc==2&&string(argv[1])=="--replay-ppm"){
+            auto replay=replayFrame(img,true);
+            cout<<"P6\n"<<replay.w<<" "<<replay.h<<"\n255\n";
+            cout.write(reinterpret_cast<const char*>(replay.rgb.data()),replay.rgb.size());
+            return cout?0:1;
+        }
         Options opts;opts.live=true;opts.lang="eng";opts.noExamples=true;
         Vision v(opts);
-        auto img=still("tests/frame.png");
         pipeline(expectReading(v,img,"Nova","North Star",false));
         expectReading(v,still("tests/spaced.png"),"panda eyes","North Star",false);
         expectReading(v,still("tests/noclan.png"),"Airon","",false);

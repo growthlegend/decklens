@@ -18,7 +18,7 @@ decklens: $(OBJECTS) build/main.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
 build/tests: $(OBJECTS) build/tests.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
-build/matches build/ocr build/store-tests: build/%: tests/%.cpp tests/scenarios.hpp $(OBJECTS)
+build/api build/matches build/ocr build/store-tests: build/%: tests/%.cpp tests/scenarios.hpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
 test: decklens build/tests build/matches build/ocr build/store-tests
 	./build/tests
@@ -28,6 +28,11 @@ test: decklens build/tests build/matches build/ocr build/store-tests
 	./tests/database.sh
 	./tests/video.sh
 	./decklens demo
+.PHONY: test-rtmp test-api
+test-api: build/api
+	./build/api
+test-rtmp: decklens build/ocr
+	./tests/rtmp.sh
 clean:
 	rm -rf build decklens
 -include build/*.d

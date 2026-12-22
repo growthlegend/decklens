@@ -1,5 +1,6 @@
 #pragma once
 #include "live.hpp"
+#include <tuple>
 
 namespace scenarios {
 using namespace dl;
@@ -14,7 +15,7 @@ template<class E,class F> void raises(F fn,const string& name){
     catch(const E&){++checks;return;}
     throw Error(name);
 }
-inline Json battle(const string& type,const string& game,const string& when="20261220T104001.000Z"){
+inline Json battle(const string& type,const string& game,const string& when="20240101T104001.000Z"){
     auto b=Json::parse(R"({
         "deckSelection":"collection",
         "team":[{"tag":"#XYZ","name":"Nova","clan":{"name":"North Star","tag":"#ST1"},"cards":[]}],
