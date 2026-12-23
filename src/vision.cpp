@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 namespace dl {
 namespace {
-enum Ink {Light,Red,Gold,Ribbon,Pale};
+enum Ink {Light,Red,Gold,Ribbon,Pale,ClanText};
 // H.264 chroma subsampling can make part of a gold glyph look red. Try the
 // narrower gold mask before accepting the fragment as a complete red label.
 constexpr std::array nameInks{Gold,Red,Light};
@@ -79,6 +79,9 @@ int intensity(const uint8_t* p,Ink ink,int shift=0){
     switch(ink){
         case Light:return min({r-172-shift,g-172-shift,b-163-shift,74-max(r,g)+min(r,b)});
         case Pale:return min({r-185-shift,g-185-shift,b-155-shift});
+        // White strokes can pick up the red replay ribbon's chroma.
+        // Require a minimum green/blue contribution to keep the ribbon out.
+        case ClanText:return min(luma,(g+b)/2+18)-143-shift;
         case Red:return min({luma-97-shift,r-g-25,r-b-15});
         case Gold:return min({luma-127-shift,g-b-20,r-b-43});
         case Ribbon:return min({r-130,45-g,r-g-116,r-b-92});
@@ -316,14 +319,11 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
     int top=0;
     auto line=[&](Box b,Ink ink,int type,Recognizer& engine,int v){
         int scale=(v!=0||(type==1&&replay))?3:1;
-        if(type==1&&replay&&s->width<600&&v==0)scale=4;
+        if(type==1&&s->width<720&&v==0)scale=replay?4:3;
         auto raw=extract(img,*s,b,scale);
         int shift=(v==1?-8:v==2?9:0);
-        if(type==1&&replay){
-            // Keep a softer mask as well as a crisper one for thin strokes.
-            shift=(v==1?4:v==2?-1:-10);
-        }
-        auto crop=prepare(raw,ink,shift,scale,v==1);
+        if(type==1)shift=(replay?2:0)+(v==1?-12:v==2?14:0);
+        auto crop=prepare(raw,ink,shift,scale,v==1||type==1);
         if(!folder.empty()){
             string title=folder+"/"+(type==0?"nick":type==1?"clan":"clock");
             auto orig=extract(img,*s,b,1);
@@ -347,7 +347,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
             if(replay)badgeRanks=badges.rank(hud,759,top+18,57);
             else badgeRanks=badges.rank(hud,22,middle,42);
         }
-        Ink ci=replay?Pale:Light;
+        constexpr Ink ci=ClanText;
         if(!solo&&(teaching||examples.size())){
             sampleName=fingerprint(hud,name);
             sampleClan=fingerprint(hud,group);
@@ -423,7 +423,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         int seconds=findClock({664,top+73,125,102},Pale);
         if(seconds>=0){
             Box name{531,top-47,262,31},group{541,top+4,188,31};
-            if(allowSolo&&(forceSolo||bands(hud,group,Pale,5,31,1,3).empty()))
+            if(allowSolo&&(forceSolo||bands(hud,group,ClanText,5,31,1,3).empty()))
                 return labels(name,{},Pale,seconds);
             return labels(name,group,Pale,seconds);
         }

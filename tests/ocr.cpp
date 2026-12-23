@@ -124,6 +124,17 @@ int main(int argc,char** argv){
         expectReading(v,still("tests/noclan.png"),"Airon","",false);
         pipeline(expectReading(v,replayFrame(img,true),"Nova","North Star",true));
         expectReading(v,replayFrame(img,false),"Nova","",true);
+        // A white label on a red ribbon can turn pink after downsampling.
+        // It must not be reclassified as a player without a clan.
+        auto faded=replayFrame(img,true);
+        for(int y=132;y<163;++y)for(int x=541;x<729;++x){
+            auto p=faded.pixel(x,y);
+            if(p[1]>100){
+                p[0]=226;
+                p[1]=p[2]=int(p[1])*2/3;
+            }
+        }
+        expectReading(v,faded,"Nova","North Star",true);
         // A red patch below the normal timer is not necessarily a replay.
         for(int y=160;y<200;++y)for(int x=545;x<728;++x){
             auto a=img.pixel(x,y);a[0]=222;a[1]=27;a[2]=27;
