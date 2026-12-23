@@ -12,8 +12,9 @@ struct LiveResult {
 };
 // One match only. The caller resets it on success, gap, scene change or timeout.
 struct LiveRetry {
-    string key;
-    int checked=0;
+    string key,source;
+    int checked=0,total=0;
+    bool partial=false;
     vector<Player> players;
     // A changed clan may only be supplied after two high-confidence frames.
     std::function<optional<Query>()> refresh{};

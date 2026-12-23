@@ -84,6 +84,7 @@ class LiveSearch {
     Json read(const string& path);
     History history(const Json& data,const string& id);
     LiveResult report(Player,bool partial,string from,int count=0);
+    void retainRosters(vector<Player>&,int checked,int total,bool partial,string source={});
     optional<LiveResult> recentEncounter();
     optional<LiveResult> localCandidate();
     LiveResult shortClan();
@@ -110,7 +111,13 @@ LiveResult LiveSearch::run(){
         if(retry&&retry->journalOnly)throw NeedName("Уточняю ник по журналу твоих боёв.");
     }
     if(retry&&retry->key==key&&!key.empty()&&!retry->players.empty()){
-        if(auto p=choose(retry->players,q))return report(*p,false,"",retry->checked);
+        if(retry->partial&&!o.tentative)throw Miss("Для полной проверки нужны все составы.");
+        if(retry->partial)q.names.clear(); // Only a new exact reading can rescue a partial scan.
+        if(auto p=choose(retry->players,q)){
+            auto answer=report(*p,retry->partial,retry->source,retry->checked);
+            answer.total=retry->total;
+            return answer;
+        }
         throw NeedName("Уточняю ник по уже полученным составам.");
     }
     if(auto answer=localCandidate())return std::move(*answer);
@@ -140,6 +147,14 @@ LiveResult LiveSearch::report(Player p,bool partial,string from,int count){
     auto h=history(read("/players/"+url(p.tag)+"/battlelog"),p.tag);
     checkTime(deadline);
     return LiveResult{std::move(p),std::move(h),count,count,partial,std::move(from)};
+}
+void LiveSearch::retainRosters(vector<Player>& players,int checked,int total,bool partial,string source){
+    if(!retry||q.manual||(players.empty()&&!retry->journal))return;
+    retry->key=key;retry->checked=checked;retry->total=total;
+    retry->partial=partial;retry->source=std::move(source);
+    retry->players=std::move(players);
+    retry->refresh={};
+    throw NeedName("Составы получены. Сверяю ник по новым кадрам без повторных запросов.");
 }
 
 optional<LiveResult> LiveSearch::recentEncounter(){
@@ -253,8 +268,10 @@ LiveResult LiveSearch::shortClan(){
     }
     Query exact=q;
     exact.names.clear(); // Never combine a speculative clan and a fuzzy player.
+    const string source="Короткое название · проверены только известные теги кланов";
     if(auto p=choose(players,exact))
-        return report(*p,true,"Короткое название · проверены только известные теги кланов",checked);
+        return report(*p,true,source,checked);
+    retainRosters(players,checked,int(known.size()),true,source);
     throw NeedLabels("В известных коротких кланах ник не подтверждён. Можно указать --clan-tag.");
 }
 
@@ -512,17 +529,12 @@ LiveResult LiveSearch::probeRosters(){
     }
     bool incomplete=more||checked!=int(list.size());
     if(o.trace)cout<<"Проверено составов — "<<checked<<"/"<<list.size()<<(more?"+":"")<<std::endl;
-    if(incomplete&&(!o.tentative||!match))
+    if(incomplete&&!o.tentative)
         throw Miss("Проверено "+to_string(checked)+" из "+to_string(list.size())+(more?"+":"")+
                    " составов. За отведённое время игрок не подтверждён.");
     checkIdentity();
     if(!match&&!incomplete)match=choose(players,q);
-    if(!match&&retry&&!q.manual&&(!players.empty()||retry->journal)&&!incomplete){
-        retry->key=key;retry->checked=checked;
-        retry->players=std::move(players);
-        retry->refresh={};
-        throw NeedName("Составы получены. Сверяю ник по новым кадрам без повторных запросов.");
-    }
+    if(!match)retainRosters(players,checked,int(list.size()),incomplete);
     if(!match)throw Miss("В проверенных составах ник не подтверждён.");
     auto h=fastHistory?std::move(*fastHistory):history(read("/players/"+url(match->tag)+"/battlelog"),match->tag);
     checkTime(deadline);

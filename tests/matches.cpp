@@ -249,6 +249,22 @@ static void discoveryRecovery(){
     };
     r=lookupLive(o,q,{},now()+2,deleted);
     check(r.partial&&r.checked==1&&r.total==2,"deleted clans cannot invalidate a tentative hit");
+    LiveAttempts state;
+    auto blurred=q;blurred.name="Naxa";blurred.names.clear();
+    auto retry=[&](const Query& label){
+        return lookupLive(o,label,{},now()+2,deleted,{},{},&state.retry);
+    };
+    calls.clear();
+    check(state.admit(blurred),"begin scan with a blurry name");
+    raises<NeedName>([&]{retry(blurred);},"an unavailable clan must not prevent a later exact reading");
+    check(calls.size()==1&&state.retry.players.size()==1,"retain the single available roster");
+    check(state.admit(q),"admit a corrected name in the partial search");
+    auto resolved=retry(q);
+    check(resolved.partial&&resolved.checked==1&&resolved.total==2&&resolved.player.tag=="#XYZ"&&
+          calls.size()==2&&calls.back().ends_with("/battlelog"),"a late match stays tentative and reuses the roster");
+    o.tentative=false;
+    raises<Miss>([&]{retry(q);},"strict mode cannot reuse an incomplete result");
+    o.tentative=true;
     auto parallel=[&](const vector<string>& paths,double until,const OnReply& accept,PriorityRequest& job){
         check(job.allowPartial,"signal best-effort roster fetches from the first request");
         accept(0,{});

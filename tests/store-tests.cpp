@@ -179,6 +179,16 @@ static void shortClans(){
     check(calls.empty(),"no direct unsupported short search or partial match in strict mode");
     o.tentative=true;q.name="Nava";q.names={"Nava","Nava","Nava"};
     raises<NeedLabels>(lookup,"short clan hints require an exact name");
+    other="改名";calls.clear();
+    LiveAttempts state;
+    auto search=[&]{return lookupLive(o,q,{},now()+2,request,{},{},&state.retry,&catalog);};
+    check(state.admit(q),"start a short clan search on the first reading");
+    raises<NeedName>(search,"preserve the verified short clan until a clearer frame arrives");
+    q.name="Nova";q.names={"Nova","Nova","Nova"};
+    check(state.admit(q),"retry the name without querying the short clan again");
+    auto retry=search();
+    check(retry.partial&&retry.player.tag=="#XYZ"&&!retry.source.empty()&&calls.size()==3,
+          "the short clan still requires a warning and only one additional log request");
 }
 static void cachedStats(){
     TempStore tmp;
