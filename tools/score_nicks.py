@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
+from math import ceil
 
 
 def rows(file):
@@ -35,6 +36,12 @@ def report(samples, reference):
             losses = sum(not samples[i][5] and reference[i][5] for i in ids)
             print(f"     {base/total:6.1%} {gains:6} {losses:7}", end="")
         print()
+    for title, part in (("current", samples), ("reference", reference)):
+        if not part:
+            continue
+        p95 = sorted(r[4] for r in part)[ceil(.95 * len(part)) - 1] / 1000
+        print(f"{title} n={len(part)} exact={sum(r[6] for r in part)} "
+              f"key={sum(r[5] for r in part)} p95={p95:.3f} ms")
 
 
 if __name__ == "__main__":

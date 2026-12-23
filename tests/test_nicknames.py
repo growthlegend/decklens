@@ -8,6 +8,23 @@ from nicknames import make_labels, key, categories
 
 
 class DatasetTest(unittest.TestCase):
+    def test_complete_comparison_requires_disjoint_labels_and_correct_counts(self):
+        from evaluate_nicks import validate
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root)
+            (data / "train.tsv").write_text("latin\tFont\tA i ron\n")
+            reserved = data / "test.tsv"
+            reserved.write_text("hans\tFont\t星夜\n")
+            sizes = {"train": 1, "test": 1}
+            self.assertEqual(validate(data, sizes), 2)
+            reserved.write_text("latin\tFont\taiRON\n")
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                validate(data, sizes)
+            reserved.write_text("")
+            with self.assertRaisesRegex(ValueError, "expected"):
+                validate(data, sizes)
+
     def test_disjoint_reproducible_names(self):
         for model in ("dlname", "dlcjk"):
             first = make_labels(model, 180, 90, 90, 73)

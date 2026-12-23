@@ -432,10 +432,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 noLiveResult({});
                 return true;
             }
-            if(gate.add(r,stamp)&&retry.players.empty()&&(!q||q->names.size()<3)){
-                Query exact;exact.name=r.name;exact.clan=r.clan;exact.replay=r.replay;
-                q=std::move(exact);
-            }
+            q=gate.select(r,stamp,std::move(q),retry.players.empty());
             if(!q||!live.admit(*q))return true;
             bool recheck=!retry.players.empty()||retry.journalOnly;
             if(o.trace&&!recheck)cout<<"До поиска · "<<std::lround((now()-first)*1000)

@@ -408,6 +408,14 @@ static void fastTests(const History& history){
     check(!gate.add(r,3.2),"mode change");
     r.name="Aaron";
     check(!gate.add(r,3.3),"different name");
+    auto early=gate.select(r,3.4,{});
+    check(early&&early->name=="Aaron"&&early->clan=="Japan"&&early->replay&&early->names.empty(),
+          "early replay lookup carries exact labels only");
+    check(!gate.select(r,3.5,{},false),"roster retry waits for the tracker");
+    Query held;held.name="A aron";held.names={"Aaron","A aron","A Aron"};
+    auto tracked=gate.select(r,3.6,held);
+    check(tracked&&tracked->names==held.names&&tracked->name==held.name,
+          "preserve stronger tracker evidence on an early match");
 }
 static void liveCases(){
     Options o;o.live=true;

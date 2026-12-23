@@ -31,12 +31,13 @@ public:
     optional<CachedDeck> deck(const string& id,const string& mode)const;
     void storeDeck(const string& id,const string& mode,const History& h);
 };
-// Two strong reads only accelerate exact, unique hits on a complete local roster.
+// The early pair has no fuzzy-match evidence. Both lookups still verify tags.
 class PairGate {
     optional<Reading> previous;
     double when=-1;
 public:
     void reset(){previous.reset();}
     bool add(const Reading& r,double stamp);
+    optional<Query> select(const Reading&,double stamp,optional<Query> tracked,bool allowEarly=true);
 };
 }

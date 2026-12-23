@@ -20,7 +20,7 @@ build/tests: $(OBJECTS) build/tests.o
 	$(CXX) $(FLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
 build/api build/matches build/ocr build/store-tests: build/%: tests/%.cpp tests/scenarios.hpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
-test: decklens build/tests build/matches build/ocr build/store-tests build/nick-eval
+test: decklens build/tests build/matches build/ocr build/store-tests build/nick-eval build/hud-eval
 	./build/tests
 	./build/matches
 	./build/store-tests
@@ -57,3 +57,11 @@ bench-db: build/store-bench
 	./build/store-bench
 build/nick-eval: tests/nick-eval.cpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
+.PHONY: bench-ocr
+bench-ocr: build/nick-eval
+	python3 -B tools/evaluate_nicks.py --baseline
+.PHONY: bench-hud
+build/hud-eval: tests/hud-eval.cpp $(OBJECTS)
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(OBJECTS) $(LIBS) -o $@
+bench-hud: build/ocr build/hud-eval
+	python3 -B tools/evaluate_hud.py

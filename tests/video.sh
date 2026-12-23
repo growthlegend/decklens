@@ -24,4 +24,12 @@ grep -Fq 'Распознано «Nova» / «North Star»  2:59' "$tmp/result"
 compress "$tmp/gold.ppm" "$tmp/gold.mp4"
 ./decklens watch --video "$tmp/gold.mp4" --debug-ocr | tee "$tmp/gold"
 grep -Fq 'Распознано «Nova» / «North Star»  2:59' "$tmp/gold"
+# Count missing or mismatched frames as failures in the offline benchmark.
+cp build/hud-eval "$tmp/"
+ln -s "$PWD/assets" "$tmp/assets"
+for ((i=0;i<readings;i++)); do
+    printf 'gold\tlive\tNova\tNorth Star\n'
+done > "$tmp/labels.tsv"
+"$tmp/hud-eval" "$tmp/gold.mp4" "$tmp/labels.tsv" > "$tmp/ratings.tsv"
+awk -F '\t' '$8!=1 {exit 1}' "$tmp/ratings.tsv"
 test ! -e "$XDG_DATA_HOME/decklens"
