@@ -2,6 +2,16 @@
 #include "vision.hpp"
 #include "scenarios.hpp"
 using namespace scenarios;
+static void goldenName(Image& img){
+    // At the edge of a YUV 4:2:0 block the red-green difference of a
+    // gold glyph can pass the red test while its centre fails it.
+    for(int y=70;y<103;++y)for(int x=46;x<480;++x){
+        auto p=img.pixel(x,y);
+        int n=std::clamp(int(p[0])-22,0,233);
+        p[1]=33+n*(196-33)/233;
+        p[2]=53+n*(56-53)/233;
+    }
+}
 static Image replayFrame(const Image& src,bool withClan){
     // Reuse the glyphs of the offline demo in the right-aligned replay HUD.
     Image dst{src.w,src.h,vector<uint8_t>(src.rgb.size(),27)};
@@ -99,7 +109,8 @@ int main(int argc,char** argv){
         auto img=still("tests/frame.png");
         if(argc==2){
             string arg=argv[1];
-            if(arg=="--replay-ppm")img=replayFrame(img,true);
+            if(arg=="--gold-ppm")goldenName(img);
+            else if(arg=="--replay-ppm")img=replayFrame(img,true);
             else if(arg=="--cjk-ppm"||arg=="--cjk-replay-ppm")img=chineseFrame(img,arg=="--cjk-replay-ppm");
             else throw Error("Unknown fixture");
             cout<<"P6\n"<<img.w<<" "<<img.h<<"\n255\n";

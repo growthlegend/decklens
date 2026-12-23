@@ -6,6 +6,9 @@
 namespace dl {
 namespace {
 enum Ink {Light,Red,Gold,Ribbon,Pale};
+// H.264 chroma subsampling can make part of a gold glyph look red. Try the
+// narrower gold mask before accepting the fragment as a complete red label.
+constexpr std::array nameInks{Gold,Red,Light};
 struct Strip {int y,h;int center()const{return y+h/2;}};
 struct Screen {int pad,width;double sy;};
 optional<Screen> screen(const Image& img){
@@ -70,11 +73,14 @@ Image extract(const Image& img,Screen s,Box b,int scale=1){
 }
 int intensity(const uint8_t* p,Ink ink,int shift=0){
     int r=p[0],g=p[1],b=p[2];
+    // Chroma is shared by four pixels in 4:2:0. Locate thin strokes with
+    // full-resolution luma, then require a colour difference to reject grey.
+    int luma=(77*r+150*g+29*b)/256;
     switch(ink){
         case Light:return min({r-172-shift,g-172-shift,b-163-shift,74-max(r,g)+min(r,b)});
         case Pale:return min({r-185-shift,g-185-shift,b-155-shift});
-        case Red:return min({r-147-shift,r-g-55,r-b-27});
-        case Gold:return min({r-190-shift,g-135-shift,r-b-92});
+        case Red:return min({luma-97-shift,r-g-25,r-b-15});
+        case Gold:return min({luma-127-shift,g-b-20,r-b-43});
         case Ribbon:return min({r-130,45-g,r-g-116,r-b-92});
     }
     return -1;
@@ -433,7 +439,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         int t=readClock(k,Light);
         if(t<0)return {};
         int best=0;Ink selected=Light;
-        for(auto kind:{Red,Gold,Light}){
+        for(auto kind:nameInks){
             int amt=0;
             for(int y=a.y;y<a.y+a.h;++y)for(int x=a.x;x<a.x+a.w;++x)
                 amt+=intensity(hud.pixel(x,y),kind)>0;
@@ -454,7 +460,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         if(row.center()-mid<-12||row.center()-mid>29)continue;
         auto c=segment(hud,row,46,492,Light);
         if(!c||c->x>111)continue;
-        for(auto kind:{Red,Gold,Light})for(auto name:bands(hud,left,kind,13,39)){
+        for(auto kind:nameInks)for(auto name:bands(hud,left,kind,13,39)){
             int delta=row.center()-name.center(),gap=row.y-name.y-name.h;
             if(gap<2||gap>27||delta<19||delta>52)continue;
             auto n=segment(hud,name,46,492,kind,false,42);
@@ -464,7 +470,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
     }
     if(allowSolo){
         Box area{5,max(0,mid-57),482,94};
-        for(auto kind:{Red,Gold,Light}){
+        for(auto kind:nameInks){
             auto names=bands(hud,area,kind,14,39);
             std::stable_sort(names.begin(),names.end(),[&](auto a,auto b){
                 return abs(a.center()-mid+10)<abs(b.center()-mid+10);
