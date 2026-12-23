@@ -437,7 +437,7 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 q=std::move(exact);
             }
             if(!q||!live.admit(*q))return true;
-            bool recheck=!retry.players.empty();
+            bool recheck=!retry.players.empty()||retry.journalOnly;
             if(o.trace&&!recheck)cout<<"До поиска · "<<std::lround((now()-first)*1000)
                 <<" мс · чтений ника "<<(q->names.empty()?size_t(2):q->names.size())<<(q->clan.empty()?" · нет строки клана":"")<<std::endl;
             if(!recheck)retry.refresh=[&,clan=clanKey(q->clan)]()->optional<Query>{
@@ -473,7 +473,8 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 done=false;
             }catch(const NeedName& e){
                 if(!recheck)cout<<e.what()<<std::endl;
-                live.reason="Ник не совпал с уже полученными составами";
+                live.reason=retry.journal?"Ник не подтверждён по журналу и доступным составам":
+                                          "Ник не совпал с уже полученными составами";
                 done=false;
             }catch(const Error& e){noLiveResult(e.what());}
             return !stop;

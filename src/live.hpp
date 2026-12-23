@@ -17,6 +17,11 @@ struct LiveRetry {
     vector<Player> players;
     // A changed clan may only be supplied after two high-confidence frames.
     std::function<optional<Query>()> refresh{};
+    // The local player's completed matches remain relevant even if the
+    // current roster (or the OCR reading of the clan) changes.
+    struct Journal {string owner;Json data;};
+    optional<Journal> journal;
+    bool journalOnly=false;
 };
 // An empty clan search is evidence about the reading, not a terminal API
 // failure. Only fresh OCR evidence may start another network pass.

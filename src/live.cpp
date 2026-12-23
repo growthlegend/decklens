@@ -41,16 +41,20 @@ bool LiveAttempts::admit(const Query& q){
     for(auto& label:labels)label=fold(label);
     std::sort(labels.begin(),labels.end());
     if(q.clan.empty())labels.push_back(nickKey(q.name));
-    if(tried.size()<3&&tried.insert(labels).second){
-        retry={};
-        lastNames.clear();
-        return true;
-    }
-    if(retry.players.empty()||retry.key!=clanKey(q.clan))return false;
     auto names=q.names;
     names.push_back(q.name);
+    if(tried.size()<3&&tried.insert(labels).second){
+        auto journal=std::move(retry.journal);
+        retry={};
+        if(q.replay)retry.journal=std::move(journal);
+        lastNames=std::move(names);
+        return true;
+    }
+    bool roster=!retry.players.empty()&&retry.key==clanKey(q.clan);
+    if(!roster&&!(q.replay&&retry.journal&&tried.contains(labels)))return false;
     if(lastNames==names)return false;
     lastNames=std::move(names);
+    retry.journalOnly=!roster;
     return true;
 }
 namespace {
@@ -101,12 +105,14 @@ LiveResult LiveSearch::run(){
     if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
     if(labels.empty())throw NeedLabels("Не совпадают ники на разных кадрах.");
     for(auto& label:labels)keys.insert(clanKey(label));
+    if(q.replay&&!o.me.empty()&&o.clanTag.empty()){
+        if(auto answer=recentEncounter())return std::move(*answer);
+        if(retry&&retry->journalOnly)throw NeedName("Уточняю ник по журналу твоих боёв.");
+    }
     if(retry&&retry->key==key&&!key.empty()&&!retry->players.empty()){
         if(auto p=choose(retry->players,q))return report(*p,false,"",retry->checked);
         throw NeedName("Уточняю ник по уже полученным составам.");
     }
-    if(q.replay&&!o.me.empty()&&o.clanTag.empty())
-        if(auto answer=recentEncounter())return std::move(*answer);
     if(auto answer=localCandidate())return std::move(*answer);
     if(solo&&o.tentative&&!q.replay&&!o.me.empty())
         if(auto answer=recentEncounter())return std::move(*answer);
@@ -138,8 +144,14 @@ LiveResult LiveSearch::report(Player p,bool partial,string from,int count){
 
 optional<LiveResult> LiveSearch::recentEncounter(){
     auto me=tag(o.me);
-    auto data=read("/players/"+url(me)+"/battlelog");
-    if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
+    Json data;
+    if(q.replay&&retry&&retry->journal&&retry->journal->owner==me){
+        data=retry->journal->data;
+    }else{
+        data=read("/players/"+url(me)+"/battlelog");
+        if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
+        if(q.replay&&retry)retry->journal=LiveRetry::Journal{me,data};
+    }
     map<string,Player> candidates;
     auto reversed=Json::array();
     for(size_t i=0;i<data.size();++i){
@@ -505,8 +517,10 @@ LiveResult LiveSearch::probeRosters(){
                    " составов. За отведённое время игрок не подтверждён.");
     checkIdentity();
     if(!match&&!incomplete)match=choose(players,q);
-    if(!match&&retry&&!q.manual&&!players.empty()&&!incomplete){
-        *retry=LiveRetry{key,checked,std::move(players)};
+    if(!match&&retry&&!q.manual&&(!players.empty()||retry->journal)&&!incomplete){
+        retry->key=key;retry->checked=checked;
+        retry->players=std::move(players);
+        retry->refresh={};
         throw NeedName("Составы получены. Сверяю ник по новым кадрам без повторных запросов.");
     }
     if(!match)throw Miss("В проверенных составах ник не подтверждён.");

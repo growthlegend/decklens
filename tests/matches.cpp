@@ -161,6 +161,62 @@ static void correctedRosterSearch(){
     check(probes==3&&state.admit(q)&&search().player.tag=="#XYZ"&&probes==4,
           "switch to the corrected clan within the original time limit");
 }
+static void correctedReplay(){
+    // At playback time the opponent has already left the clan. The first
+    // blurry reading misses the name, so current membership cannot help.
+    auto b=battle("trail","Showdown_Friendly");
+    auto player=b["team"];
+    b.put("team",b["opponent"]);b.put("opponent",player);
+    Options opts;opts.live=true;opts.me="#OWN";
+    auto q=nova();q.replay=true;
+    int logs=0,searches=0,rosters=0;
+    bool dissolved=false;
+    double until=now()+3;
+    auto fetch=[&](const string& path,double deadline)->string{
+        check(deadline==until,"replay keeps the initial deadline");
+        if(path=="/players/%23OWN/battlelog"){++logs;return journal({b}).dump();}
+        if(path.starts_with("/clans?")){
+            ++searches;
+            if(dissolved||path.find("Scar")!=string::npos)return R"({"items":[]})";
+            return R"({"items":[{"name":"North Star","tag":"#ST1"}]})";
+        }
+        if(path=="/clans/%23ST1/members"){
+            ++rosters;
+            return R"({"items":[{"name":"New Member","tag":"#NEW"}]})";
+        }
+        throw Error("Unexpected request for a departed player "+path);
+    };
+    LiveAttempts state;
+    auto lookup=[&]{return lookupLive(opts,q,{},until,fetch,{},{},&state.retry);};
+    q.name="Naxa";q.names.clear();
+    check(state.admit(q),"admit blurry replay");
+    raises<NeedName>(lookup,"current roster differs from the original match");
+    q.name="Nova";
+    check(state.admit(q),"recheck a clearer name");
+    auto found=lookup();
+    check(!found.partial&&found.player.tag=="#XYZ"&&found.h.mode=="Классика"&&
+          found.h.cards.size()==8&&logs==1&&searches==1&&rosters==1,
+          "recheck the same replay log before reusing a current roster");
+
+    state={};dissolved=true;
+    q.name="Naxa";
+    check(state.admit(q),"a new battle has its own journal");
+    raises<NeedLabels>(lookup,"a dissolved clan has no current roster");
+    q.name="Naxa2";
+    check(state.admit(q),"a changed name can still match the old journal");
+    raises<NeedName>(lookup,"a second misreading does not select the only opponent");
+    check(!state.admit(q),"do not repeat identical local rechecks");
+    q.name="Nova";
+    check(state.admit(q)&&lookup().player.tag=="#XYZ"&&logs==2&&searches==2&&rosters==1,
+          "a dissolved clan is recoverable without more API calls");
+
+    state={};q.clan="North Scar";
+    check(state.admit(q),"attempt a misread replay clan");
+    raises<NeedLabels>(lookup,"wrong clan cannot be proven from the name alone");
+    q.clan="North Star";
+    check(state.admit(q)&&lookup().player.tag=="#XYZ"&&logs==3&&searches==3,
+          "a corrected clan reuses one journal per match");
+}
 static void discoveryRecovery(){
     auto q=nova();q.clan="NorthStar";
     Options o;o.live=true;
@@ -213,7 +269,7 @@ static void discoveryRecovery(){
 
 int main(){
     try{
-        modes();replayAndLive();clanAlternatives();correctedFrames();correctedRosterSearch();discoveryRecovery();
+        modes();replayAndLive();clanAlternatives();correctedFrames();correctedRosterSearch();correctedReplay();discoveryRecovery();
         cout<<"Проверки боёв — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }
