@@ -6,6 +6,8 @@ CXXFLAGS ?= -O3 -g0
 FLAGS = -std=c++20 -Wall -Wextra -Wpedantic -pthread -fopenmp
 CORE = core batch search history vision media multilingual nickname cjk index panel live badge store database catalog sync
 OBJECTS = $(addprefix build/,$(addsuffix .o,$(CORE)))
+TEST_TOOLS = tests matches ocr store-tests api offline-live bench badge-bench store-bench nick-eval hud-eval
+PACKAGE = build/package/decklens-arch-x86_64.tar.gz
 .PHONY: all clean test
 all: decklens
 build:
@@ -37,9 +39,11 @@ build/offline-live: tests/offline-batch.cpp tests/scenarios.hpp build/main.o $(f
 test-rtmp: decklens build/ocr build/offline-live
 	./tests/rtmp.sh
 	python3 -B tests/live-rtmp.py
+# Training data, checkpoints and the optional CUDA environment also live in build/.
 clean:
-	rm -rf build decklens
--include build/*.d
+	$(RM) decklens $(OBJECTS) $(OBJECTS:.o=.d) build/main.o build/main.d build/tests.o build/tests.d
+	$(RM) $(addprefix build/,$(TEST_TOOLS)) $(PACKAGE) $(PACKAGE).sha256
+-include $(OBJECTS:.o=.d) build/main.d build/tests.d
 .PHONY: bench
 build/bench: tests/bench.cpp $(OBJECTS)
 	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $^ $(LIBS) -o $@
