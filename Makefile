@@ -32,8 +32,11 @@ test: decklens build/tests build/matches build/ocr build/store-tests build/nick-
 .PHONY: test-rtmp test-api
 test-api: build/api
 	./build/api
-test-rtmp: decklens build/ocr
+build/offline-live: tests/offline-batch.cpp tests/scenarios.hpp build/main.o $(filter-out build/batch.o,$(OBJECTS))
+	$(CXX) $(INC) $(CXXFLAGS) $(FLAGS) -Isrc $(LDFLAGS) $< $(filter %.o,$^) $(LIBS) -o $@
+test-rtmp: decklens build/ocr build/offline-live
 	./tests/rtmp.sh
+	python3 -B tests/live-rtmp.py
 clean:
 	rm -rf build decklens
 -include build/*.d
