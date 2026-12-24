@@ -155,7 +155,7 @@ bool PairGate::add(const Reading& r,double stamp){
 }
 optional<Query> PairGate::select(const Reading& r,double stamp,optional<Query> tracked,bool allowEarly){
     if(!add(r,stamp)||!allowEarly||(tracked&&tracked->names.size()>=3))return tracked;
-    Query exact;exact.name=r.name;exact.clan=r.clan;exact.replay=r.replay;
+    Query exact;exact.name=r.name;exact.clan=r.clan;exact.replay=r.replay;exact.confirmedPair=true;
     return exact;
 }
 }

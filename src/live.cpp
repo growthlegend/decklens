@@ -246,19 +246,20 @@ optional<LiveResult> LiveSearch::recentEncounter(){
 
 optional<LiveResult> LiveSearch::localCandidate(){
     int requiredBadge=q.requiredBadge;
+    bool verifySpelling=requiredBadge!=0;
     if(requiredBadge){
         local=matchEvidence(q,catalog->candidates(q.names));
     }else if(catalog&&o.clanTag.empty()&&!nick.empty()&&(!solo||chars(nick).size()>=3)){
         checkTime(deadline);
         local=catalog->hint(q);
-        if(!local&&o.tentative&&!q.manual&&!solo&&!ranks.empty()&&ranks.front()>0&&
-           nick.find_first_of("ilo")!=string::npos&&nick.find_first_of("0123456789")!=string::npos){
-            local=numericHint(q,catalog->candidates({q.name}));
-            if(local)requiredBadge=ranks.front();
+        if(!local&&o.tentative&&!q.manual&&!solo&&chars(visual(nick)).size()>=6){
+            requiredBadge=ranks.empty()?0:ranks.front();
+            local=spellingHint(q,catalog->candidates({q.name}),requiredBadge>0);
+            verifySpelling=local.has_value();
         }
     }
     if(local&&local->tag==o.me)local.reset();
-    if(local&&requiredBadge&&retry&&
+    if(local&&verifySpelling&&retry&&
        (retry->verifiedHints.size()>=2||!retry->verifiedHints.insert(local->tag).second))local.reset();
     if(o.trace&&catalog&&o.clanTag.empty())cout<<(local?"Локальный кандидат · нужна проверка":"В базе нет однозначной пары")<<std::endl;
     if(local&&o.tentative){
@@ -275,11 +276,12 @@ optional<LiveResult> LiveSearch::localCandidate(){
                 if(current)catalog->observe({*current});
             }
         }catch(const NotFound&){ /* The current clan search may still succeed. */ }
-        if(requiredBadge){
-            if(current&&badge==requiredBadge&&current->clanTag==local->clanTag&&
+        if(verifySpelling){
+            if(current&&(!requiredBadge||badge==requiredBadge)&&current->clanTag==local->clanTag&&
                nickKey(current->name)==nickKey(local->name)&&clanKey(current->clan)==clanKey(local->clan)){
                 Player p{current->name,current->tag,current->clan,true};
-                return report(p,true,"Вариант OCR · ник, клан и эмблема сверены с профилем");
+                return report(p,true,requiredBadge?"Вариант OCR · ник, клан и эмблема сверены с профилем":
+                    "Вариант OCR · диакритика в названии клана сверена с профилем");
             }
         }else if(current&&nickKey(current->name)==nick&&clanKey(current->clan)==key&&
            (local->clanTag.empty()||current->clanTag==local->clanTag)){

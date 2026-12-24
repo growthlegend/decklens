@@ -18,17 +18,20 @@ bool compatibleClan(const string& observed,const string& candidate){
     return a==b&&letters(label)==label;
 }
 
-// Allow one lost accent in a long name. Do not fold accents in exact keys.
-bool missingAccent(const string& observed,const string& candidate){
+// Count only missing Latin accents. Preserve the underlying letters, all
+// punctuation and every accent that was actually observed.
+int lostAccents(const string& observed,const string& candidate){
     auto a=chars(clanKey(observed)),b=chars(clanKey(candidate));
-    if(a==b)return true;
-    if(a.size()<6||a.size()!=b.size())return false;
-    auto i=std::mismatch(a.begin(),a.end(),b.begin()).first-a.begin();
-    gunichar base=0,mark=0;
-    if(!g_unichar_decompose(b[i],&base,&mark)||base!=a[i]||base<'a'||base>'z'||
-       mark<0x300||mark>0x36f)return false;
-    a[i]=b[i];
-    return a==b;
+    if(a==b)return 0;
+    if(a.size()<6||a.size()!=b.size())return -1;
+    int lost=0;
+    for(size_t i=0;i<a.size();++i)if(a[i]!=b[i]){
+        gunichar base=0,mark=0;
+        if(!g_unichar_decompose(b[i],&base,&mark)||base!=a[i]||base<'a'||base>'z'||
+           mark<0x300||mark>0x36f)return -1;
+        ++lost;
+    }
+    return lost;
 }
 
 bool confusedDigit(const string& observed,const string& candidate){
@@ -43,16 +46,26 @@ bool confusedDigit(const string& observed,const string& candidate){
 }
 }
 
-optional<SeenPlayer> numericHint(const Query& q,const vector<SeenPlayer>& players){
-    if(q.manual||!q.pairs.empty()||q.names.size()<2||chars(visual(q.name)).size()<6)return {};
-    auto same=[&](const string& name){return nickKey(name)==nickKey(q.name);};
-    if(std::count_if(q.names.begin(),q.names.end(),same)*2<=int(q.names.size()))return {};
+optional<SeenPlayer> spellingHint(const Query& q,const vector<SeenPlayer>& players,bool hasBadge){
+    auto nick=nickKey(q.name);
+    auto same=[&](const string& name){return nickKey(name)==nick;};
+    if(q.manual||!q.pairs.empty()||chars(visual(nick)).size()<6)return {};
+    if(!q.confirmedPair&&(q.names.size()<2||
+       std::count_if(q.names.begin(),q.names.end(),same)*2<=int(q.names.size())))return {};
+    if(!hasBadge&&(!q.confirmedPair||chars(letters(nick)).size()<8||chars(letters(q.clan)).size()<10))return {};
     optional<SeenPlayer> match;
     for(auto& p:players){
-        if(!missingAccent(q.clan,p.clan))continue;
+        auto lost=lostAccents(q.clan,p.clan);
+        if(lost<0||lost>2)continue;
         // The index includes decorated namesakes. Any such collision vetoes the hint.
-        if(match||p.clanTag.empty()||!confusedDigit(q.name,p.name))return {};
-        for(auto& label:q.alternatives)if(!missingAccent(label,p.clan))return {};
+        if(match||p.clanTag.empty())return {};
+        if(same(p.name)){
+            if(!lost)return {};
+        }else if(!hasBadge||lost>1||!confusedDigit(q.name,p.name))return {};
+        for(auto& label:q.alternatives){
+            int other=lostAccents(label,p.clan);
+            if(other<0||other>lost)return {};
+        }
         match=p;
     }
     return match;

@@ -341,6 +341,30 @@ static void numericSuffix(){
     q.name="Rocket_I0";q.names.assign(3,q.name);
     store.write(vector<SeenPlayer>{{"Rocket_10","#ZZZ","Sierra León","#ST2",150}});
     check(!attempt({28}),"do not select among duplicate tagged candidates");
+
+    // Two strong, identical frames start the search before Tracker has a third.
+    // Losing the accent on every frame must not exhaust the entire search window.
+    auto strong=[](string name,string clan){
+        PairGate gate;
+        Reading r{name,clan,179,true,98,93};
+        gate.select(r,.1,{});
+        return gate.select(r,.2,{}).value();
+    };
+    player["clan"].put("name",Json::str("Córdoba Unión"));
+    store.write(vector<SeenPlayer>{{"Rocket_10","#XYZ","Córdoba Unión","#ST1",250}});
+    q=strong("Rocket_10","Cordoba Union");
+    check(attempt({})&&calls==2,"two lost accents with an exact long nick and confirmed pair");
+    check(!attempt({27}),"do not ignore a conflicting leading badge on a lost accent");
+    q=strong("Rocket_I0","Córdoba Union");
+    check(attempt({28})&&calls==2,"two stable suffix mistakes retain the early pair evidence");
+    check(!attempt({}),"substituting a digit still requires an emblem");
+    q=strong("Rocket_I0","Cordoba Union");
+    check(!attempt({28}),"do not combine two missing accents and an uncertain digit");
+    q=strong("Rocket_10","Cordoba Uníon");
+    check(!attempt({28}),"a different accent is not a missing accent");
+    q=strong("Rocket_10","Cordoba Union");
+    store.write(vector<SeenPlayer>{{"Rocket_10","#YYY","Cordobá Unión","#ST3",250}});
+    check(!attempt({28}),"two different accent restorations veto the hint");
 }
 
 static void cachedStats(){

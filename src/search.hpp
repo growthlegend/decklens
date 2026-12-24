@@ -26,6 +26,8 @@ struct Query {
     // Nonzero only for a separate, tentative evidence check. Never pass
     // these short minority readings to a normal fuzzy roster search.
     int requiredBadge=0;
+    // Two strong frames can agree before the normal three-frame vote.
+    bool confirmedPair=false;
 };
 struct History {string mode,last;int count=0,total=0;vector<string> cards;vector<Form> forms{};
     string message(const string&)const;
