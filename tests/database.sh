@@ -39,6 +39,7 @@ expect_failure '--countries' db find Nova --countries
 expect_failure '--countries' db sync --countries --me '#MYTAG'
 expect_failure '--countries' db sync --countries --clan-tag '#CLAN'
 expect_failure 'Проверь --mode' db sync --mode invalid
+expect_failure 'с нулём #P9G0Y980' tag '#P9GOY980'
 for bad in '{"name":"Wrong","tag":"#WWW"} junk' \
            '{"name":"Wrong","tag":"#WWW","seenAt":"yesterday"}' \
            '{"name":"Wrong","tag":"#WWW","clan":{"tag":"#AAA"}}' \

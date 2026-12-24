@@ -54,6 +54,15 @@ static void help(){
 Любой локальный файл с --video запускает только проверку OCR.
 )";
 }
+static string inputTag(const string& raw){
+    auto id=tag(raw);
+    if(id.find('O')!=id.npos){
+        auto suggestion=id;
+        std::replace(suggestion.begin(),suggestion.end(),'O','0');
+        cerr<<"В теге "<<id<<" есть буква O. Проверь вариант с нулём "<<suggestion<<".\n";
+    }
+    return id;
+}
 static Options parse(int argc,char** argv){
     bool budgetSpecified=false,reserveSpecified=false,requestsSpecified=false;
     Options o;o.cmd=argc<2?"help":argv[1];
@@ -102,8 +111,8 @@ static Options parse(int argc,char** argv){
         else if(a=="--preview")o.preview=true;
         else if(a=="--x11")o.x11=true;
         else if(a=="--airplay")o.airplay=true;
-        else if(a=="--me")o.me=tag(next());
-        else if(a=="--clan-tag")o.clanTag=tag(next());
+        else if(a=="--me")o.me=inputTag(next());
+        else if(a=="--clan-tag")o.clanTag=inputTag(next());
         else if(a=="--mode")o.mode=next();
         else if(a=="--lang")o.lang=next();
         else if(a=="--nick-lang")o.nickLang=next();
@@ -165,6 +174,7 @@ static Options parse(int argc,char** argv){
     const map<string,size_t> counts={{"badges",2},{"watch",0},{"calibrate",0},{"reset-layout",0},{"demo",0},{"learn",3},{"languages",0},
         {"setup",0},{"ping",0},{"clans",1},{"recent",2},{"members",1},{"find",o.noClan?1u:2u},{"tag",1},{"scan",1}};
     if(!counts.count(o.cmd)||o.args.size()!=counts.at(o.cmd))throw Error("Проверь команду. Справка — ./decklens help");
+    if(o.cmd=="tag"||o.cmd=="members"||o.cmd=="recent")o.args.front()=inputTag(o.args.front());
     return o;
 }
 static void printOCR(const Reading& r){
