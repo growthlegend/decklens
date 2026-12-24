@@ -17,6 +17,7 @@ class PlayerCatalog {
 public:
     explicit PlayerCatalog(PlayerStore& store):store(store){}
     optional<SeenPlayer> hint(const Query&);
+    vector<SeenPlayer> candidates(const vector<string>& names);
     vector<Clan> shortClans(const string&);
     optional<CachedDeck> deck(const string&,const string&);
     void remember(const string&,const string&,const History&);

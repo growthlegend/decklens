@@ -23,5 +23,6 @@ public:
     void reset(){recent.clear();key.clear();last=0;}
     void add(const string& clan,const vector<int>& ids,double stamp);
     vector<int> best(const string& clan)const;
+    int confirmed(const string& clan)const;
 };
 }

@@ -60,6 +60,18 @@ optional<SeenPlayer> PlayerCatalog::hint(const Query& q){
     try{return store.hint(q);}
     catch(const Error& e){warn(e);return {};}
 }
+vector<SeenPlayer> PlayerCatalog::candidates(const vector<string>& names){
+    vector<SeenPlayer> out;
+    try{
+        for(auto& name:names){
+            // The name is indexed. Never infer uniqueness from a truncated list.
+            auto matches=store.find(name,{},65);
+            if(matches.size()==65)return {};
+            out.insert(out.end(),matches.begin(),matches.end());
+        }
+    }catch(const Error& e){warn(e);return {};}
+    return out;
+}
 vector<Clan> PlayerCatalog::shortClans(const string& label){
     try{return store.shortClans(label);}
     catch(const Error& e){warn(e);return {};}

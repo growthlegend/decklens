@@ -2,6 +2,7 @@
 #include "search.hpp"
 namespace dl {
 class PlayerCatalog;
+class BadgeVotes;
 struct LiveResult {
     Player player;
     History h;
@@ -23,17 +24,20 @@ struct LiveRetry {
     struct Journal {string owner;Json data;};
     optional<Journal> journal;
     bool journalOnly=false;
+    set<string> verifiedHints;
 };
 // An empty clan search is evidence about the reading, not a terminal API
 // failure. Only fresh OCR evidence may start another network pass.
 struct NeedLabels : Miss {using Miss::Miss;};
 class LiveAttempts {
     set<vector<string>> tried;
+    set<vector<string>> checkedEvidence;
     vector<string> lastNames;
 public:
     LiveRetry retry;
     string reason;
     bool admit(const Query&);
+    optional<Query> select(optional<Query>,const Tracker&,const BadgeVotes&,const Reading&,const Options&);
 };
 using PublishLive=std::function<void(const LiveResult&)>;
 using TimedFetch=std::function<string(const string&,double)>;

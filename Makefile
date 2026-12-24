@@ -4,7 +4,7 @@ INC ?= $(shell pkg-config --cflags $(PKGS))
 LIBS ?= $(shell pkg-config --libs $(PKGS)) $(shell pkg-config --libs x11 2>/dev/null)
 CXXFLAGS ?= -O3 -g0
 FLAGS = -std=c++20 -Wall -Wextra -Wpedantic -pthread -fopenmp
-CORE = core batch search history vision media multilingual nickname cjk index panel live badge store database catalog sync
+CORE = core batch search history vision media multilingual nickname cjk index panel live recovery badge store database catalog sync
 OBJECTS = $(addprefix build/,$(addsuffix .o,$(CORE)))
 TEST_TOOLS = tests matches ocr store-tests api offline-live bench badge-bench store-bench nick-eval hud-eval
 PACKAGE = build/package/decklens-arch-x86_64.tar.gz

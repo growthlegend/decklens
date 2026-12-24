@@ -1,6 +1,8 @@
 #include "scenarios.hpp"
 #include "catalog.hpp"
 #include "sync.hpp"
+#include "index.hpp"
+#include "badge.hpp"
 #include <sys/stat.h>
 #include <unistd.h>
 using namespace scenarios;
@@ -190,6 +192,90 @@ static void shortClans(){
     check(retry.partial&&retry.player.tag=="#XYZ"&&!retry.source.empty()&&calls.size()==3,
           "the short clan still requires a warning and only one additional log request");
 }
+// Replay the order of the OCR observations, without any real tags, images,
+// API credentials or battle logs. The correct name never wins a majority.
+static void alternatingShortName(){
+    TempStore tmp;
+    PlayerStore store(tmp.config());
+    PlayerCatalog catalog(store);
+    store.write(vector<SeenPlayer>{{"Bmo","#XYZ","Nerds","#ST1",144}});
+    vector<string> names={"B!MD","BiAD","BiMD","B!MD","BiAD","BiMD","B!MD","BiAD","BiMD",
+        "B!MD","Вмо","B!MD","B!MD","BiMD","B!MD","B!MD","BiMD","B!MD","B!MD","BiMD",
+        "B!MD","B!MD","BiMD","B!MD","B!MD","Вмо","BiMD","B!MD","Вмо","BiMD","B!MD","Вмо","BiMD"};
+    auto b=battle("pathOfLegend","Ranked1v1");
+    auto player=b["team"].at(0);
+    player.put("name",Json::str("Bmo"));
+    player["clan"].put("name",Json::str("Nerds"));
+    player["clan"].put("badgeId",Json::num(16000170));
+    auto original=journal({b}).dump();
+    auto enemy=b["team"];
+    b.put("team",b["opponent"]);b.put("opponent",enemy);
+    auto mine=journal({b}).dump();
+    string ownerLog=mine;
+    Options o;o.live=true;o.db=true;o.tentative=true;
+    int profiles=0,logs=0,own=0,searches=0;
+    auto fetch=[&](const string& path,double)->string{
+        if(path=="/players/%23OWN/battlelog"){++own;return ownerLog;}
+        if(path=="/players/%23XYZ"){++profiles;return player.dump();}
+        if(path=="/players/%23XYZ/battlelog"){++logs;return original;}
+        if(path.starts_with("/clans?")){++searches;return R"({"items":[]})";}
+        throw Error("Unexpected request "+path);
+    };
+    auto replay=[&](bool isReplay,vector<int> badges)->optional<LiveResult>{
+        profiles=logs=own=searches=0;
+        Tracker tracker;
+        PairGate gate;
+        BadgeVotes votes;
+        LiveAttempts live;
+        double end=now()+4;
+        int frame=0;
+        for(auto& text:names){
+            double stamp=.1*frame;
+            Reading r{text,"Ne•ds",106-frame++/8,isReplay,89,99};
+            votes.add(r.clan,badges,stamp);
+            auto q=gate.select(r,stamp,tracker.add(r,stamp),live.retry.players.empty());
+            q=live.select(std::move(q),tracker,votes,r,o);
+            if(!q)continue;
+            try{
+                return lookupLive(o,*q,votes.best(r.clan),end,fetch,{},{},&live.retry,o.db?&catalog:nullptr);
+            }catch(const NeedLabels&){}catch(const NeedName&){}
+        }
+        return {};
+    };
+    auto result=replay(true,{16000170});
+    check(result&&result->partial&&result->player.approximate&&result->player.name=="Bmo"&&
+          result->player.clan=="Nerds"&&result->h.cards.size()==8&&profiles==1&&logs==1&&searches<=1,
+          "recover a short cross-script nick and a missing clan letter from the actual reading sequence");
+    check(replay(false,{16000170}).has_value(),"same recovery in an ordinary battle");
+    check(!replay(true,{16000171})&&!logs,"wrong profile badge must not authorize lookup");
+    check(!replay(true,{})&&!profiles,"no badge means no guess");
+    check(!replay(true,{16000170,16000171})&&!profiles,"ambiguous badge is not corroboration");
+    o.tentative=false;
+    check(!replay(true,{16000170})&&!profiles,"strict mode never guesses a missing glyph");
+    o.tentative=true;o.me="#OWN";o.db=false;
+    result=replay(true,{16000170});
+    check(result&&result->partial&&result->player.tag=="#XYZ"&&result->h.mode=="Рейтинг"&&
+          own==1&&!profiles&&!logs,"replay can corroborate once against its own journal without SQLite");
+    check(!replay(true,{16000171})&&own==1,"reject an inconsistent historical badge without refetching");
+    o.db=true;
+    ownerLog="[]";
+    check(replay(true,{16000170})&&own==1&&profiles==1&&logs==1,
+          "an older replay outside the journal may still use the verified catalog");
+    ownerLog=mine;
+    check(!replay(true,{16000171})&&!profiles&&!logs,
+          "a contradictory historical badge must block the catalog shortcut");
+    o.me.clear();o.db=true;
+    player["clan"].put("tag",Json::str("#NEW"));
+    check(!replay(true,{16000170})&&!logs,"a same-named clan after a transfer must not pass");
+    player["clan"].put("tag",Json::str("#ST1"));
+    const auto saved=names;
+    names={"Вмо","BiAD","BiMD","BiAD","BiMD","BiAD","BiMD"};
+    check(!replay(true,{16000170})&&!profiles,"a single short-name reading is insufficient");
+    names=saved;
+    store.write(vector<SeenPlayer>{{"Bmo","#NEW","Ne•ds","#ST2",150}});
+    check(!replay(true,{16000170})&&!profiles,"a literal bullet and a missing letter are ambiguous");
+}
+
 static void cachedStats(){
     TempStore tmp;
     PlayerStore store(tmp.config());
@@ -310,7 +396,7 @@ static void countryTests(){
 }
 int main(){
     try{
-        storeTests();liveDatabase();syncTests();cachedStats();countryTests();shortClans();
+        storeTests();liveDatabase();syncTests();cachedStats();countryTests();shortClans();alternatingShortName();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

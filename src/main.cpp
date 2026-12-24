@@ -307,6 +307,8 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
         if(panel)panel->show(answer.player,answer.h,answer.cacheAge,
                              answer.partial?PanelView::Tentative:PanelView::Live);
         if(!published){
+            if(q.requiredBadge)cout<<"Уточнение OCR · «"<<q.clan<<"» → «"<<answer.player.clan
+                <<"» · ник «"<<answer.player.name<<"» · эмблема "<<q.requiredBadge<<std::endl;
             if(!answer.source.empty())
                 cout<<(answer.partial?"НЕ ПРОВЕРЕНО · ":"")<<answer.source<<std::endl;
             else if(answer.partial)
@@ -433,11 +435,13 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 return true;
             }
             q=gate.select(r,stamp,std::move(q),retry.players.empty());
-            if(!q||!live.admit(*q))return true;
+            q=live.select(std::move(q),tracker,votes,r,o);
+            if(!q)return true;
             bool recheck=!retry.players.empty()||retry.journalOnly;
-            if(o.trace&&!recheck)cout<<"До поиска · "<<std::lround((now()-first)*1000)
+            if(o.trace&&q->requiredBadge)cout<<"Сверяю повторяющиеся варианты ника и эмблему "<<q->requiredBadge<<"."<<std::endl;
+            else if(o.trace&&!recheck)cout<<"До поиска · "<<std::lround((now()-first)*1000)
                 <<" мс · чтений ника "<<(q->names.empty()?size_t(2):q->names.size())<<(q->clan.empty()?" · нет строки клана":"")<<std::endl;
-            if(!recheck)retry.refresh=[&,clan=clanKey(q->clan)]()->optional<Query>{
+            if(!recheck&&!q->requiredBadge)retry.refresh=[&,clan=clanKey(q->clan)]()->optional<Query>{
                 if(!newest)return {};
                 auto next=newest();
                 if(!next)return {};
@@ -469,6 +473,12 @@ static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* 
                 cout<<live.reason<<" Жду другое чтение в пределах лимита."<<std::endl;
                 done=false;
             }catch(const NeedName& e){
+                if(q->requiredBadge){
+                    if(o.trace)cout<<e.what()<<std::endl;
+                    live.reason=e.what();
+                    done=false;
+                    return !stop;
+                }
                 if(!recheck)cout<<e.what()<<std::endl;
                 live.reason=retry.journal?"Ник не подтверждён по журналу и доступным составам":
                                           "Ник не совпал с уже полученными составами";

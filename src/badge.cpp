@@ -131,6 +131,12 @@ void BadgeVotes::add(const string& clan,const vector<int>& ids,double stamp){
     recent.push_back(ids);
     if(recent.size()>4)recent.pop_front();
 }
+int BadgeVotes::confirmed(const string& clan)const{
+    if(key.empty()||key!=clanKey(clan)||recent.size()<2)return 0;
+    const auto& latest=recent.back();
+    if(latest.size()!=1||recent[recent.size()-2]!=latest)return 0;
+    return latest.front();
+}
 vector<int> BadgeVotes::best(const string& clan)const{
     if(key.empty()||key!=clanKey(clan))return {};
     map<int,int> votes;

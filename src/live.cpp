@@ -1,6 +1,7 @@
 #include "live.hpp"
 #include "matcher.hpp"
 #include "catalog.hpp"
+#include "recovery.hpp"
 #include <tuple>
 namespace dl {
 namespace {
@@ -45,7 +46,9 @@ bool LiveAttempts::admit(const Query& q){
     names.push_back(q.name);
     if(tried.size()<3&&tried.insert(labels).second){
         auto journal=std::move(retry.journal);
+        auto hints=std::move(retry.verifiedHints);
         retry={};
+        retry.verifiedHints=std::move(hints);
         if(q.replay)retry.journal=std::move(journal);
         lastNames=std::move(names);
         return true;
@@ -103,6 +106,18 @@ public:
 
 LiveResult LiveSearch::run(){
     checkTime(deadline);
+    if(q.requiredBadge){
+        if(!o.tentative||!o.clanTag.empty()||q.manual||solo||ranks.empty()||ranks.front()!=q.requiredBadge)
+            throw NeedName("Нет подтверждения эмблемы.");
+        if(q.replay&&!o.me.empty()){
+            if(auto found=recentEncounter())return std::move(*found);
+        }
+        if(catalog){
+            if(auto found=localCandidate())return std::move(*found);
+        }
+        // Minority votes can never start a speculative clan or roster scan.
+        throw NeedName("Пока нет подтверждения по нику, клану и эмблеме.");
+    }
     if(nick.empty()&&(q.names.size()<3||!coherent(q)))throw Miss("Нет согласованных чтений ника.");
     if(labels.empty())throw NeedLabels("Не совпадают ники на разных кадрах.");
     for(auto& label:labels)keys.insert(clanKey(label));
@@ -167,6 +182,21 @@ optional<LiveResult> LiveSearch::recentEncounter(){
         if(!data.is(json_type_array))throw Error("API не вернул журнал твоих боёв.");
         if(q.replay&&retry)retry->journal=LiveRetry::Journal{me,data};
     }
+    optional<SeenPlayer> restored;
+    if(q.requiredBadge){
+        vector<SeenPlayer> opponents;
+        for(size_t i=0;i<data.size();++i){
+            auto row=data.at(i),team=row["team"],enemy=row["opponent"];
+            if(team.size()!=1||enemy.size()!=1||fold(team.at(0)["tag"].text())!=fold(me))continue;
+            try{opponents.push_back(readPlayer(enemy.at(0),Source::Battle));}
+            catch(const Error&){continue;}
+        }
+        restored=matchEvidence(q,opponents);
+        if(!restored)return {};
+        if(restored->tag==me)throw NeedName("Тег совпал с собственным тегом.");
+        q.name=restored->name;q.names.clear();
+        keys.insert(clanKey(restored->clan));
+    }
     map<string,Player> candidates;
     auto reversed=Json::array();
     for(size_t i=0;i<data.size();++i){
@@ -176,6 +206,9 @@ optional<LiveResult> LiveSearch::recentEncounter(){
         auto group=clean(p["clan"]["name"].text()),name=clean(p["name"].text());
         if(name.empty()||!keys.contains(clanKey(group))||p["tag"].text().empty())continue;
         auto id=tag(p["tag"].text());
+        if(restored&&(restored->tag!=id||nickKey(name)!=nickKey(restored->name)||
+           p["clan"]["badgeId"].number()!=q.requiredBadge||
+           fold(p["clan"]["tag"].text())!=fold(restored->clanTag)))continue;
         candidates[id]={name,id,group};
         auto other=Json::object();
         other.put("team",enemy);other.put("opponent",team);
@@ -185,14 +218,20 @@ optional<LiveResult> LiveSearch::recentEncounter(){
         reversed.push(other);
     }
     vector<Player> pool;
+    if(restored&&candidates.empty())throw NeedName("Эмблема на повторе отличается от эмблемы в журнале.");
     for(auto& [id,p]:candidates)pool.push_back(p);
     if(auto p=choose(pool,q)){
         if(q.replay){
             try{
                 auto h=summarize(reversed,p->tag,o.mode);
                 checkTime(deadline);
+                if(restored){
+                    p->approximate=true;
+                    return LiveResult{*p,std::move(h),0,0,true,"Повтор · ник, клан и эмблема сверены с твоим журналом"};
+                }
                 return LiveResult{*p,std::move(h),0,0,false,"Твой журнал · завершённые встречи с этим игроком"};
             }catch(const Miss&){checkTime(deadline);}
+            if(restored)throw NeedName("В журнале нет подходящих карт для этого повтора.");
             return report(*p,false,"Тег найден в твоём журнале");
         }
         if(o.tentative&&nickKey(p->name)==nick&&!nick.empty()){
@@ -206,7 +245,11 @@ optional<LiveResult> LiveSearch::recentEncounter(){
 }
 
 optional<LiveResult> LiveSearch::localCandidate(){
-    if(catalog&&o.clanTag.empty()&&!nick.empty()&&(!solo||chars(nick).size()>=3)){
+    if(q.requiredBadge){
+        local=matchEvidence(q,catalog->candidates(q.names));
+        if(!local||local->tag==o.me)return {};
+        if(retry&&(retry->verifiedHints.size()>=2||!retry->verifiedHints.insert(local->tag).second))return {};
+    }else if(catalog&&o.clanTag.empty()&&!nick.empty()&&(!solo||chars(nick).size()>=3)){
         checkTime(deadline);
         local=catalog->hint(q);
         if(local&&local->tag==o.me)local.reset();
@@ -216,14 +259,23 @@ optional<LiveResult> LiveSearch::localCandidate(){
         // A stored pair is never evidence of global uniqueness. Verify the
         // current name and clan before spending a request on the battle log.
         optional<SeenPlayer> current;
+        int64_t badge=0;
         try{
             auto profile=read("/players/"+url(local->tag));
+            badge=profile["clan"]["badgeId"].number();
             if(fold(profile["tag"].text())==fold(local->tag)&&!profile["name"].text().empty()){
                 try{current=readPlayer(profile,Source::Profile);}
                 catch(const Error&){ /* An incomplete profile cannot confirm a hint. */ }
                 if(current)catalog->observe({*current});
             }
         }catch(const NotFound&){ /* The current clan search may still succeed. */ }
+        if(q.requiredBadge){
+            if(!current||badge!=q.requiredBadge||current->clanTag!=local->clanTag||
+               nickKey(current->name)!=nickKey(local->name)||clanKey(current->clan)!=clanKey(local->clan))
+                return {};
+            Player p{current->name,current->tag,current->clan,true};
+            return report(p,true,"Вариант OCR · ник, клан и эмблема сверены с профилем");
+        }
         if(current&&nickKey(current->name)==nick&&clanKey(current->clan)==key&&
            (local->clanTag.empty()||current->clanTag==local->clanTag)){
             Player p{current->name,current->tag,current->clan,

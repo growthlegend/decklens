@@ -23,6 +23,9 @@ struct Query {
     vector<string> names,alternatives;
     bool replay=false,manual=false;
     vector<pair<string,string>> pairs;
+    // Nonzero only for a separate, tentative evidence check. Never pass
+    // these short minority readings to a normal fuzzy roster search.
+    int requiredBadge=0;
 };
 struct History {string mode,last;int count=0,total=0;vector<string> cards;vector<Form> forms{};
     string message(const string&)const;
@@ -60,5 +63,6 @@ class Tracker {
 public:
     void clear(){rows.clear();}
     optional<Query> add(const Reading& r,double stamp,bool allowClanOnly=false);
+    optional<Query> repeated(int badge)const;
 };
 }
