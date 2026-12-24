@@ -54,6 +54,10 @@ for layout in cjk cjk-replay; do
 done
 grep -Fq 'OCR · бой' "$tmp/cjk"
 grep -Fq 'OCR · повтор' "$tmp/cjk-replay"
+# Synthetic replay after H.264 compression. The stem of the middle
+# letter is faint, and CTC alone returns a bullet at 90+ confidence.
+./decklens scan tests/weak-stem.png --debug-ocr > "$tmp/stem"
+grep -F 'Распознано «Bmo» / «Nerds»' "$tmp/stem"
 for opts in '--lang eng' '--no-nick-model'; do
     read -r -a flags <<< "$opts"
     ./decklens scan tests/frame.png "${flags[@]}" --debug-ocr > "$tmp/base"

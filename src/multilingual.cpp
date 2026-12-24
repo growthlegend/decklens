@@ -185,6 +185,30 @@ void Recognizer::setLabelNet(std::shared_ptr<const NicknameNet> net,bool clan){
     clanLabel=clan;
     if(automatic&&!digits)specialist=std::move(net);
 }
+// A round separator should remain a separator. Ask a second reader only
+// when a well-separated, asymmetric stroke contradicts the CTC bullet.
+static bool brokenLetter(const Crop& crop,const std::u32string& text,size_t gap){
+    if(gap==text.npos||gap<2||gap+2>=text.size())return false;
+    for(size_t i=0;i<text.size();++i)
+        if(i!=gap&&(text[i]<U'a'||text[i]>U'z'))return false;
+    vector<pair<int,int>> runs;
+    for(int x=0;x<crop.w;++x){
+        bool ink=false;
+        for(int y=0;y<crop.h&&!ink;++y)ink=crop.v[y*crop.w+x]<128;
+        if(!ink)continue;
+        if(runs.empty()||x-runs.back().second>2)runs.emplace_back(x,x);
+        runs.back().second=x;
+    }
+    if(runs.size()!=text.size())return false;
+    auto [left,right]=runs[gap];
+    int total=0,different=0;
+    for(int y=0;y<crop.h;++y)for(int x=left;x<=right;++x){
+        if(crop.v[y*crop.w+x]>=128)continue;
+        ++total;
+        different+=crop.v[y*crop.w+left+right-x]>=128;
+    }
+    return total>=40&&different*3>total;
+}
 Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
     auto fallback=[&]{return clanLabel?read(crop,pass,quick):readTessName(crop,pass,quick);};
     if(!specialist||crop.v.empty())return fallback();
@@ -203,6 +227,21 @@ Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
     }
     if(learned.first.empty()||chars(learned.first).size()>16)return fallback();
     if(clanLabel)learned.source=learned.source=="nick/cjk"?"clan/cjk":"clan/ctc";
+    if(clanLabel&&learned.first.find("•")!=string::npos){
+        auto text=chars(clanKey(learned.first));
+        auto gap=text.find(U'•');
+        if(brokenLetter(crop,text,gap)){
+            auto check=run("eng",crop);
+            auto word=chars(nickKey(check.first));
+            if(check.second>=80&&word.size()==text.size()&&word[gap]>=U'a'&&word[gap]<=U'z'){
+                text[gap]=word[gap];
+                if(text==word){
+                    check.source="clan/ctc+eng";
+                    return check;
+                }
+            }
+        }
+    }
     // A filled CJK run already cleared both the similarity and class-margin
     // gates. Its weakest glyph score is not a Tesseract line confidence.
     if(learned.source.ends_with("/cjk")||learned.second>=90)return learned;
