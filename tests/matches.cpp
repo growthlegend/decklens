@@ -103,6 +103,23 @@ static void clanAlternatives(){
           "ornaments dropped during OCR can be recovered with an exact name");
 }
 
+static void alternatingDigits(){
+    Tracker t;
+    optional<Query> q;
+    for(int i=0;i<10;i++){
+        string name=vector<string>{"GoRdito_I0","GoRdífo_10","GoRdito_I0","GoRdito_I0","GoRdífo_10",
+                    "GoRdito_I0","GoRdito_10","GoRdífo_10","GoRdito_I0","GoRdito_10"}[i];
+        q=t.add({name,i==4?"Alcalá Guadaíra":"Alcalá Guadaira",137-i/3,true,90,94},i*.35);
+    }
+    check(q&&q->name.empty()&&!q->alternatives.empty(),"conflicting suffixes without a majority");
+    vector<Player> roster={{"Gordito_10","#XYZ","Alcalá Guadaíra"}};
+    auto p=choose(roster,*q);
+    check(p&&p->tag=="#XYZ"&&p->approximate,"two exact readings in the dominant visual family");
+    roster.push_back({"Gordito_I0","#NEW","Alcalá Guadaíra"});
+    raises<Ambiguous>([&]{choose(roster,*q);},"never guess between I0 and 10");
+    roster.pop_back();q->alternatives.clear();
+    check(!choose(roster,*q),"never invent a missing accent");
+}
 static void correctedFrames(){
     LiveAttempts state;
     auto q=nova();q.clan="North Scar";
@@ -285,7 +302,7 @@ static void discoveryRecovery(){
 
 int main(){
     try{
-        modes();replayAndLive();clanAlternatives();correctedFrames();correctedRosterSearch();correctedReplay();discoveryRecovery();
+        modes();replayAndLive();clanAlternatives();alternatingDigits();correctedFrames();correctedRosterSearch();correctedReplay();discoveryRecovery();
         cout<<"Проверки боёв — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

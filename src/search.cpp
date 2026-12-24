@@ -123,6 +123,32 @@ optional<Player> choose(const vector<Player>& players,const Query& q,const Snaps
         return exact[0];
     }
     if(q.manual||q.names.size()<3)return {};
+    // I/1 and O/0 can split an otherwise stable vote. Require the exact
+    // spelling twice and a real roster entry in an observed clan. Do not
+    // rewrite the nick or strip accents from the global identity keys.
+    if(!prepared&&q.names.size()>=4){
+        map<string,size_t> families,spellingsSeen;
+        for(auto& text:q.names){++families[visual(text)];++spellingsSeen[nickKey(text)];}
+        for(auto& [key,count]:families){
+            if(count*2<=q.names.size()||chars(key).size()<5||
+               (!q.name.empty()&&visual(q.name)!=key))continue;
+            set<string> clans{clanKey(q.clan)};
+            for(auto& other:q.alternatives)
+                if(rowDistance(chars(clanKey(q.clan)),chars(clanKey(other)))==1)
+                    clans.insert(clanKey(other));
+            optional<Player> match;
+            set<string> ids;
+            for(auto& p:players)if(visual(p.name)==key){
+                ids.insert(p.tag);
+                if(spellingsSeen[nickKey(p.name)]>=2&&clans.contains(clanKey(p.clan)))match=p;
+            }
+            if(match){
+                if(ids.size()!=1)throw Ambiguous("В составе есть разные игроки с похожими никами.");
+                match->approximate=true;
+                return match;
+            }
+        }
+    }
     // If an emoji or ornament was dropped, recover the original string from
     // the roster. A single ideograph or punctuation alone is not enough.
     if(!q.name.empty()){
