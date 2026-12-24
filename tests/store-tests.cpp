@@ -276,6 +276,59 @@ static void alternatingShortName(){
     check(!replay(true,{16000170})&&!profiles,"a literal bullet and a missing letter are ambiguous");
 }
 
+static void numericSuffix(){
+    TempStore tmp;
+    PlayerStore store(tmp.config());
+    PlayerCatalog catalog(store);
+    store.write(vector<SeenPlayer>{{"Rocket_10","#XYZ","Sierra León","#ST1",144}});
+    auto b=battle("PvP","Ladder");
+    auto player=b["team"].at(0);
+    player.put("name",Json::str("Rocket_10"));
+    player["clan"].put("name",Json::str("Sierra León"));
+    player["clan"].put("badgeId",Json::num(28));
+    Options o;o.db=o.live=o.tentative=true;
+    int calls=0;
+    auto fetch=[&](const string& path,double)->string{
+        ++calls;
+        if(path=="/players/%23XYZ")return player.dump();
+        if(path=="/players/%23XYZ/battlelog")return journal({b}).dump();
+        if(path.starts_with("/clans?"))return R"({"items":[]})";
+        throw Error("Unexpected request "+path);
+    };
+    Query q;
+    q.name="Rocket_I0";q.clan="Sierra Leon";q.replay=true;
+    q.names={q.name,"Rockéf_10",q.name};
+    auto attempt=[&](vector<int> badges)->optional<LiveResult>{
+        calls=0;
+        LiveRetry retry;
+        try{return lookupLive(o,q,badges,now()+3,fetch,{},{},&retry,&catalog);}
+        catch(const Miss&){return {};}
+    };
+    auto hit=attempt({28,27,25});
+    check(hit&&hit->partial&&hit->player.approximate&&hit->player.name=="Rocket_10"&&
+          hit->player.clan=="Sierra León"&&hit->h.cards.size()==8&&calls==2,
+          "verify a repeated digit confusion and missing accent via profile then history");
+    q.replay=false;
+    check(attempt({28})&&calls==2,"digit verification in ordinary battle");
+    check(!attempt({27,28})&&!attempt({}),"only the leading badge can corroborate a numeric suffix");
+    q.manual=true;
+    check(!attempt({28}),"manual searches never substitute digits");
+    q.manual=false;o.tentative=false;
+    check(!attempt({28}),"strict searches never substitute digits");
+    o.tentative=true;
+    q.names.pop_back();
+    check(!attempt({28}),"one ambiguous reading is insufficient");
+    q.names.push_back(q.name);
+    q.clan="Sierra Leon!";
+    check(!attempt({28}),"do not delete a punctuation mark from the clan");
+    q.clan="Sierra Leon";
+    q.name="Rocket-I0";q.names.assign(3,q.name);
+    check(!attempt({28}),"do not delete a nickname separator");
+    q.name="Rocket_I0";q.names.assign(3,q.name);
+    store.write(vector<SeenPlayer>{{"Rocket_10","#ZZZ","Sierra León","#ST2",150}});
+    check(!attempt({28}),"do not select among duplicate tagged candidates");
+}
+
 static void cachedStats(){
     TempStore tmp;
     PlayerStore store(tmp.config());
@@ -396,7 +449,7 @@ static void countryTests(){
 }
 int main(){
     try{
-        storeTests();liveDatabase();syncTests();cachedStats();countryTests();shortClans();alternatingShortName();
+        storeTests();liveDatabase();syncTests();cachedStats();countryTests();shortClans();alternatingShortName();numericSuffix();
         cout<<"Проверки SQLite — "<<checks<<'\n';
     }catch(const std::exception& e){cerr<<e.what()<<'\n';return 1;}
 }

@@ -1,6 +1,7 @@
 #include "recovery.hpp"
 #include "live.hpp"
 #include "badge.hpp"
+#include <glib.h>
 
 namespace dl {
 namespace {
@@ -16,6 +17,45 @@ bool compatibleClan(const string& observed,const string& candidate){
     auto label=utf8(b);
     return a==b&&letters(label)==label;
 }
+
+// Allow one lost accent in a long name. Do not fold accents in exact keys.
+bool missingAccent(const string& observed,const string& candidate){
+    auto a=chars(clanKey(observed)),b=chars(clanKey(candidate));
+    if(a==b)return true;
+    if(a.size()<6||a.size()!=b.size())return false;
+    auto i=std::mismatch(a.begin(),a.end(),b.begin()).first-a.begin();
+    gunichar base=0,mark=0;
+    if(!g_unichar_decompose(b[i],&base,&mark)||base!=a[i]||base<'a'||base>'z'||
+       mark<0x300||mark>0x36f)return false;
+    a[i]=b[i];
+    return a==b;
+}
+
+bool confusedDigit(const string& observed,const string& candidate){
+    auto a=chars(nickKey(observed)),b=chars(nickKey(candidate));
+    if(a==b||a.size()!=b.size())return false;
+    size_t suffix=b.find_last_not_of(U"0123456789");
+    if(suffix==b.npos||suffix<3||suffix+3>b.size())return false;
+    size_t i=std::mismatch(a.begin(),a.end(),b.begin()).first-a.begin();
+    if(i<=suffix||!(((a[i]=='i'||a[i]=='l')&&b[i]=='1')||(a[i]=='o'&&b[i]=='0')))return false;
+    a[i]=b[i];
+    return a==b;
+}
+}
+
+optional<SeenPlayer> numericHint(const Query& q,const vector<SeenPlayer>& players){
+    if(q.manual||!q.pairs.empty()||q.names.size()<2||chars(visual(q.name)).size()<6)return {};
+    auto same=[&](const string& name){return nickKey(name)==nickKey(q.name);};
+    if(std::count_if(q.names.begin(),q.names.end(),same)*2<=int(q.names.size()))return {};
+    optional<SeenPlayer> match;
+    for(auto& p:players){
+        if(!missingAccent(q.clan,p.clan))continue;
+        // The index includes decorated namesakes. Any such collision vetoes the hint.
+        if(match||p.clanTag.empty()||!confusedDigit(q.name,p.name))return {};
+        for(auto& label:q.alternatives)if(!missingAccent(label,p.clan))return {};
+        match=p;
+    }
+    return match;
 }
 
 optional<Query> Tracker::repeated(int badge)const{
