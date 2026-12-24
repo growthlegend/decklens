@@ -378,8 +378,8 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
             }
             return result;
         });
-        auto [c,cc,cm]=solo?Hit{}:line(group,ci,1,ce,pass);
-        auto [a,nc,nm]=n.get();
+        auto [c,cc,cm,unused]=solo?Hit{}:line(group,ci,1,ce,pass);
+        auto [a,nc,nm,alternative]=n.get();
         reason="Время видно, но ник или клан не читается.";
         if(!solo&&allowSolo&&c.empty()){
             // A failed decode with plenty of ink is an unreadable clan,
@@ -390,7 +390,7 @@ optional<Reading> Vision::read(const Image& img,int pass,optional<Layout> boxes,
         if(solo&&(a.empty()||chars(a).size()>100))return {};
         if(chars(a).size()>100)a="";
         reason=a.empty()?"Ник не читается.":"";
-        return Reading{a,c,t,replay,nc,cc,nm,solo?"без строки":cm,solo};
+        return Reading{a,c,t,replay,nc,cc,nm,solo?"без строки":cm,solo,std::move(alternative)};
     };
     int mid=0;
     auto findClock=[&](Box right,Ink tone){

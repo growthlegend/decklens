@@ -250,7 +250,11 @@ Hit Recognizer::readLabel(const Crop& crop,int pass,bool quick){
         learned.second=max(standard.second,learned.second);
         return learned;
     }
-    return quality(standard)>quality(learned)?standard:learned;
+    if(quality(standard)<=quality(learned))return learned;
+    // The scores of the two decoders are not calibrated against one another.
+    // Keep a credible CTC reading for multi-frame profile verification only.
+    if(!clanLabel&&learned.second>=75)standard.alternative=learned.first;
+    return standard;
 }
 Hit Recognizer::readTessName(const Crop& crop,int pass,bool quick){
     if(crop.v.empty())return {};

@@ -6,6 +6,7 @@ struct Hit {
     string first;
     int second=0;
     string source;
+    string alternative{};
 };
 const vector<pair<string,string>>& gameLanguages();
 void listLanguages();

@@ -72,6 +72,10 @@ optional<Query> Tracker::repeated(int badge)const{
         // removal of punctuation or its digit substitutions.
         auto name=clanKey(r.name);
         if(chars(letters(name)).size()>=3)++votes[name];
+        if(!r.nickAlternative.empty()){
+            auto other=clanKey(r.nickAlternative);
+            if(other!=name&&chars(letters(other)).size()>=3)++votes[other];
+        }
     }
     Query q;
     q.clan=last.clan;q.replay=last.replay;q.requiredBadge=badge;

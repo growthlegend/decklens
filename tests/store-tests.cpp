@@ -195,6 +195,20 @@ static void shortClans(){
 // Replay the order of the OCR observations, without any real tags, images,
 // API credentials or battle logs. The correct name never wins a majority.
 static void alternatingShortName(){
+    Tracker disputed;
+    Reading first{"B!MD","Ne•ds",106,true,90,91};
+    Reading second{"BiAD","Ne•ds",106,true,88,99};
+    Reading third{"BiMD","Ne•ds",106,true,89,99};
+    first.nickAlternative="Вмо";
+    third.nickAlternative="Bmo";
+    disputed.add(first,.1);disputed.add(second,.2);disputed.add(third,.3);
+    auto alternative=disputed.repeated(16000170);
+    check(alternative&&alternative->names==vector<string>{"bmo"},
+          "keep the network reading when two different fallback readings outscore it");
+    disputed.clear();
+    first.name="Bmo";third.nickAlternative.clear();
+    disputed.add(first,.1);disputed.add(second,.2);disputed.add(third,.3);
+    check(!disputed.repeated(16000170),"multiple readers on the same frame contribute only one vote");
     TempStore tmp;
     PlayerStore store(tmp.config());
     PlayerCatalog catalog(store);

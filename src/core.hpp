@@ -127,5 +127,6 @@ struct Reading {
     int nc=0,cc=0;
     string nickModel{},clanModel{};
     bool nameOnly=false;
+    string nickAlternative{};
 };
 }
