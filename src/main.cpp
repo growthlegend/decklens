@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 namespace dl {
 static void help(){
-    cout<<R"(DeckLens 5.5 · C++20
+    cout<<"DeckLens "<<version<<R"( · C++20
   ./decklens setup
   ./decklens demo
   ./decklens languages
@@ -21,7 +21,7 @@ static void help(){
   ./decklens clans 'АВС123' --debug-api
   ./decklens watch --live --rtmp 192.168.31.17 --pip [--db] [--tentative] [--budget-ms 10000]
   ./decklens find AIRON JAPAN --live [--tentative] [--debug-api]
-  ./decklens watch --live --tentative --me '#MYTAG' --pip --rtmp 192.168.31.17
+  ./decklens watch --live --db --tentative --me '#MYTAG' --pip --rtmp 192.168.31.17
   ./decklens find 'A i r o n' --live --tentative --no-clan [--me '#MYTAG']
   ./decklens db status [--db-path FILE]
   ./decklens db sync [--me '#MYTAG'] [--clan-tag '#CLAN'] [--requests 25]
@@ -207,7 +207,7 @@ static void scan(const Options& o){
     if(demo&&o.lang=="auto")config.lang="eng";
     Vision vision(config);
     if(o.debug&&!demo)vision.badges.loadLocal();
-    cout<<"DeckLens 5.5 · OCR "<<vision.language<<" · "<<frame.w<<"×"<<frame.h<<" · без сети\n";
+    cout<<"DeckLens "<<version<<" · OCR "<<vision.language<<" · "<<frame.w<<"×"<<frame.h<<" · без сети\n";
     if(demo)cout<<"Вымышленный пример.\n";
     Tracker tracker;
     optional<Query> q;
@@ -334,7 +334,7 @@ static void runLive(const Options& o,const Query& q,const vector<int>& ranks,
 static void watch(const Options& o,Api& api,const Settings& settings,FastIndex* idx,PlayerCatalog* catalog){
     auto boxes=layout();
     Vision vision(o);
-    cout<<"DeckLens 5.5 · OCR "<<vision.language<<". Выход — Ctrl+C.\n";
+    cout<<"DeckLens "<<version<<" · OCR "<<vision.language<<". Выход — Ctrl+C.\n";
     if(o.preview)cout<<"Только проверка OCR. Запросов в Clash Royale и Telegram не будет.\n";
     if(o.live){
         cout<<"Прямой поиск · "<<o.budget<<" мс от первого читаемого кадра · "

@@ -76,7 +76,7 @@ size_t Badges::loadLocal(){
     auto doc=load(location(),false,4096*1024);
     auto entries=doc["templates"];
     if(doc["version"].number()!=2||entries.size()>1024||!entries.size())
-        throw Error("Обнови badgeprints.json из архива 5.5 или запусти ./prepare-badges.sh");
+        throw Error("Обнови badgeprints.json из того же архива или запусти ./prepare-badges.sh");
     vector<pair<int,Patch>> items;
     set<int> seen;
     for(size_t n=0;n<entries.size();++n){

@@ -25,6 +25,7 @@
 #include <json-c/json.h>
 
 namespace dl {
+inline constexpr char version[]="5.6-dev";
 using std::string, std::vector, std::pair, std::map, std::set, std::optional;
 using std::cout, std::cerr, std::to_string, std::min, std::max;
 namespace fs = std::filesystem;
